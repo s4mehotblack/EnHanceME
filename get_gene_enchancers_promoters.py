@@ -185,6 +185,7 @@ def main():
     parser = argparse.ArgumentParser(description="Fetch GeneHancer regulatory elements (promoters/enhancers) for genes.")
     parser.add_argument("-i", "--input", help="Path to a newline-separated file of gene symbols.")
     parser.add_argument("-o", "--output", help="Output CSV file path (default: gene_regulatory_elements_{genes}.csv).")
+    parser.add_argument("-d", "--outdir", help="Output directory for all generated files.")
     parser.add_argument("-w", "--window", type=int, default=50000, help="Search window around gene in bp (default: 50000).")
     parser.add_argument("-r", "--raw", help="File to save raw API responses (default: raw_data_{genes}.json).")
     parser.add_argument("-a", "--all", action="store_true", help="Display all regulatory elements in terminal (default: show top 15).")
@@ -192,6 +193,9 @@ def main():
     
     args = parser.parse_args()
     
+    if args.outdir and not os.path.exists(args.outdir):
+        os.makedirs(args.outdir)
+
     genes_list = []
     if args.input:
         if os.path.exists(args.input):
@@ -214,8 +218,15 @@ def main():
     if len(genes_list) > 3:
         gene_suffix += f"_plus_{len(genes_list)-3}_more"
     
-    output_file = args.output if args.output else f"gene_regulatory_elements_{gene_suffix}.csv"
-    raw_file = args.raw if args.raw else f"raw_data_{gene_suffix}.json"
+    output_filename = args.output if args.output else f"gene_regulatory_elements_{gene_suffix}.csv"
+    raw_filename = args.raw if args.raw else f"raw_data_{gene_suffix}.json"
+
+    if args.outdir:
+        output_file = os.path.join(args.outdir, output_filename)
+        raw_file = os.path.join(args.outdir, raw_filename)
+    else:
+        output_file = output_filename
+        raw_file = raw_filename
 
     all_results = []
     raw_responses = {}

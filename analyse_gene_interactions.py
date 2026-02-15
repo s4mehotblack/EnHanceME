@@ -96,18 +96,31 @@ def generate_html_report(results, candidates, search_mode, expand, output_file):
 
 def main():
     parser = argparse.ArgumentParser(description="Analyze gene interactions in regulatory elements.")
+    parser.add_argument("-i", "--input", required=True, help="Path to candidate genes file.")
+    parser.add_argument("-d", "--dir", required=True, help="Directory containing regulatory element CSV files.")
+    parser.add_argument("-o", "--output", help="Output report file path.")
     parser.add_argument("--expand", action="store_true", help="Output details of promoters/enhancers for each match.")
     parser.add_argument("--all-columns", action="store_true", help="Search all CSV columns (mimics grep).")
     parser.add_argument("--html", action="store_true", help="Generate an HTML report instead of plain text.")
     args = parser.parse_args()
 
-    candidate_file = 'DecodeME_candidate_genes.txt'
-    search_dir = 'DecodeMEPandE'
-    output_file = 'gene_binding_report.html' if args.html else 'gene_binding_report.txt'
+    candidate_file = args.input
+    search_dir = args.dir
     
     if not os.path.exists(candidate_file):
         print(f"Error: {candidate_file} not found.")
         return
+
+    if not os.path.exists(search_dir):
+        print(f"Error: Search directory {search_dir} not found.")
+        return
+
+    if args.output:
+        output_file = args.output
+    else:
+        prefix = os.path.splitext(os.path.basename(candidate_file))[0]
+        extension = 'html' if args.html else 'txt'
+        output_file = f"{prefix}_binding_report.{extension}"
 
     # Load candidate genes
     with open(candidate_file, 'r') as f:
@@ -115,6 +128,9 @@ def main():
     
     print(f"Loaded {len(candidates)} candidate genes.")
 
+    # If HTML is requested, we default to expanded view unless specified otherwise
+    collect_details = args.expand or args.html
+    
     results = {gene: [] for gene in candidates}
     filename_pattern = re.compile(r'gene_regulatory_elements_(.+)\.csv')
     csv_files = [f for f in os.listdir(search_dir) if f.endswith('.csv')]
@@ -144,7 +160,7 @@ def main():
                             continue
                         
                         if candidate in search_content:
-                            if args.expand:
+                            if collect_details:
                                 results[candidate].append({
                                     'target': target_gene,
                                     'ghid': row.get('GHID', 'N/A'),
@@ -161,7 +177,7 @@ def main():
             print(f"Error reading {filename}: {e}")
 
     if args.html:
-        generate_html_report(results, candidates, search_mode, args.expand, output_file)
+        generate_html_report(results, candidates, search_mode, collect_details, output_file)
     else:
         # Generate text report logic...
         report_lines = []
@@ -174,7 +190,7 @@ def main():
             matches = results[gene]
             if matches:
                 found_any = True
-                if args.expand:
+                if collect_details:
                     report_lines.append(f"== {gene} ==")
                     grouped = defaultdict(list)
                     for m in matches:
