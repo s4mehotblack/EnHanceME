@@ -96,7 +96,9 @@ def generate_html_report(results, candidates, search_mode, expand, output_file):
 
 def main():
     parser = argparse.ArgumentParser(description="Analyze gene interactions in regulatory elements.")
-    parser.add_argument("-i", "--input", required=True, help="Path to candidate genes file.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("-i", "--input", help="Path to candidate genes file.")
+    group.add_argument("-g", "--gene", help="Single gene symbol to analyze.")
     parser.add_argument("-d", "--dir", required=True, help="Directory containing regulatory element CSV files.")
     parser.add_argument("-o", "--output", help="Output report file path.")
     parser.add_argument("--expand", action="store_true", help="Output details of promoters/enhancers for each match.")
@@ -104,28 +106,29 @@ def main():
     parser.add_argument("--html", action="store_true", help="Generate an HTML report instead of plain text.")
     args = parser.parse_args()
 
-    candidate_file = args.input
     search_dir = args.dir
-    
-    if not os.path.exists(candidate_file):
-        print(f"Error: {candidate_file} not found.")
-        return
-
     if not os.path.exists(search_dir):
         print(f"Error: Search directory {search_dir} not found.")
         return
 
+    # Load candidate genes and determine output prefix
+    if args.input:
+        if not os.path.exists(args.input):
+            print(f"Error: {args.input} not found.")
+            return
+        with open(args.input, 'r') as f:
+            candidates = [line.strip() for line in f if line.strip()]
+        prefix = os.path.splitext(os.path.basename(args.input))[0]
+    else:
+        candidates = [args.gene]
+        prefix = args.gene
+    
     if args.output:
         output_file = args.output
     else:
-        prefix = os.path.splitext(os.path.basename(candidate_file))[0]
         extension = 'html' if args.html else 'txt'
         output_file = f"{prefix}_binding_report.{extension}"
 
-    # Load candidate genes
-    with open(candidate_file, 'r') as f:
-        candidates = [line.strip() for line in f if line.strip()]
-    
     print(f"Loaded {len(candidates)} candidate genes.")
 
     # If HTML is requested, we default to expanded view unless specified otherwise
