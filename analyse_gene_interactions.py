@@ -35,16 +35,19 @@ def generate_html_report(results, candidates, search_mode, expand, output_file, 
         f.write("body { font-family: sans-serif; margin: 20px; line-height: 1.6; color: #333; }\n")
         f.write("h1 { color: #2c3e50; }\n")
         f.write(".metadata { background: #f8f9fa; padding: 10px; border-radius: 4px; margin-bottom: 20px; }\n")
-        f.write("table { border-collapse: collapse; width: 100%; margin-top: 10px; }\n")
-        f.write("th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; }\n")
-        f.write("th { background-color: #f2f2f2; }\n")
+        f.write("table { border-collapse: collapse; width: 100%; margin-top: 10px; min-width: 1000px; }\n")
+        f.write("th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; vertical-align: top; }\n")
+        f.write("th { background-color: #f2f2f2; position: sticky; top: 0; z-index: 10; }\n")
         f.write("tr:hover { background-color: #f5f5f5; }\n")
-        f.write(".gene-section { margin-bottom: 40px; border: 1px solid #eee; padding: 20px; border-radius: 8px; }\n")
-        f.write(".ghid { font-family: monospace; font-weight: bold; color: #e67e22; }\n")
+        f.write(".table-wrapper { overflow-x: auto; border: 1px solid #eee; border-radius: 8px; }\n")
+        f.write(".gene-section { margin-bottom: 40px; border: 1px solid #eee; padding: 20px; border-radius: 8px; background: #fff; }\n")
+        f.write(".ghid { font-family: monospace; font-weight: bold; color: #e67e22; white-space: nowrap; }\n")
         f.write(".location-link, .gene-link { color: #3498db; text-decoration: none; }\n")
         f.write(".location-link:hover, .gene-link:hover { text-decoration: underline; }\n")
         f.write(".elite-yes { color: #27ae60; font-weight: bold; }\n")
         f.write(".elite-no { color: #95a5a6; }\n")
+        f.write(".tfbs-container { max-height: 150px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid #fafafa; border-radius: 4px; background: #fcfcfc; min-width: 250px; }\n")
+        f.write(".tfbs-pill { background: #e1f5fe; color: #0277bd; padding: 2px 8px; border-radius: 12px; font-size: 0.8em; border: 1px solid #b3e5fc; white-space: nowrap; }\n")
         f.write("</style>\n</head>\n<body>\n")
         
         f.write("<h1>Gene Binding Site Report</h1>\n")
@@ -65,8 +68,12 @@ def generate_html_report(results, candidates, search_mode, expand, output_file, 
             f.write(f"<h2>Binding Gene: <a class='gene-link' href='{html.escape(gene_url)}' target='_blank'>{html.escape(gene)}</a></h2>\n")
             
             if expand:
+                f.write("<div class='table-wrapper'>\n")
                 f.write("<table>\n")
-                f.write("<tr><th>Target Gene</th><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Location</th><th>External Links</th></tr>\n")
+                f.write("<thead>\n")
+                f.write("<tr><th>Target Gene</th><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Location</th><th>External Links</th><th>TFBSs</th></tr>\n")
+                f.write("</thead>\n")
+                f.write("<tbody>\n")
                 
                 grouped = defaultdict(list)
                 for m in matches:
@@ -84,6 +91,15 @@ def generate_html_report(results, candidates, search_mode, expand, output_file, 
                         location_html = parse_bbcode_links(el['location'], locuszoom_id=locuszoom_id, is_html=True)
                         external_links_html = parse_bbcode_links(el['external'], locuszoom_id=locuszoom_id, is_html=True)
                         
+                        # Format TFBSs as pills
+                        tfbss = el.get('tfbss', 'N/A')
+                        tfbs_html = ""
+                        if tfbss and tfbss != "N/A" and tfbss != "None":
+                            pills = [f"<span class='tfbs-pill'>{html.escape(t.strip())}</span>" for t in tfbss.split(',')]
+                            tfbs_html = f"<div class='tfbs-container'>{''.join(pills)}</div>"
+                        else:
+                            tfbs_html = html.escape(tfbss)
+
                         f.write(f"<tr>\n")
                         f.write(f"<td><strong><a class='gene-link' href='{html.escape(target_url)}' target='_blank'>{html.escape(target)}</a></strong></td>\n")
                         f.write(f"<td><span class='ghid'>{html.escape(el['ghid'])}</span></td>\n")
@@ -92,8 +108,11 @@ def generate_html_report(results, candidates, search_mode, expand, output_file, 
                         f.write(f"<td><span class='{elite_class}'>{html.escape(el['elite'])}</span></td>\n")
                         f.write(f"<td>{location_html}</td>\n")
                         f.write(f"<td>{external_links_html}</td>\n")
+                        f.write(f"<td>{tfbs_html}</td>\n")
                         f.write(f"</tr>\n")
+                f.write("</tbody>\n")
                 f.write("</table>\n")
+                f.write("</div>\n")
             else:
                 # Format for summary view
                 linked_targets = []
@@ -189,7 +208,8 @@ def main():
                                     'score': row.get('Score', 'N/A'),
                                     'elite': row.get('Elite', 'N/A'),
                                     'location': row.get('Location', 'N/A'),
-                                    'external': row.get('External Links', 'N/A')
+                                    'external': row.get('External Links', 'N/A'),
+                                    'tfbss': row.get('TFBSs', 'N/A')
                                 })
                             else:
                                 if target_gene not in results[candidate]:
@@ -231,6 +251,7 @@ def main():
                             report_lines.append(f"      Score: {el['score']} | Elite: {el['elite']}")
                             report_lines.append(f"      Location: {clean_loc}")
                             report_lines.append(f"      External: {clean_ext}")
+                            report_lines.append(f"      TFBSs: {el['tfbss']}")
                     report_lines.append("")
                 else:
                     line = f"{gene}: found in {len(matches)} other gene files: {', '.join(sorted(matches))}"

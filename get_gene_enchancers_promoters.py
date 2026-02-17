@@ -36,16 +36,19 @@ def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=Non
         f.write("body { font-family: sans-serif; margin: 20px; line-height: 1.6; color: #333; }\n")
         f.write("h1 { color: #2c3e50; }\n")
         f.write(".metadata { background: #f8f9fa; padding: 10px; border-radius: 4px; margin-bottom: 20px; }\n")
-        f.write("table { border-collapse: collapse; width: 100%; margin-top: 10px; }\n")
-        f.write("th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; }\n")
-        f.write("th { background-color: #f2f2f2; }\n")
+        f.write("table { border-collapse: collapse; width: 100%; margin-top: 10px; min-width: 1000px; }\n")
+        f.write("th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; vertical-align: top; }\n")
+        f.write("th { background-color: #f2f2f2; position: sticky; top: 0; z-index: 10; }\n")
         f.write("tr:hover { background-color: #f5f5f5; }\n")
-        f.write(".gene-section { margin-bottom: 40px; border: 1px solid #eee; padding: 20px; border-radius: 8px; }\n")
-        f.write(".ghid { font-family: monospace; font-weight: bold; color: #e67e22; }\n")
+        f.write(".table-wrapper { overflow-x: auto; border: 1px solid #eee; border-radius: 8px; }\n")
+        f.write(".gene-section { margin-bottom: 40px; border: 1px solid #eee; padding: 20px; border-radius: 8px; background: #fff; }\n")
+        f.write(".ghid { font-family: monospace; font-weight: bold; color: #e67e22; white-space: nowrap; }\n")
         f.write(".location-link, .gene-link { color: #3498db; text-decoration: none; }\n")
         f.write(".location-link:hover, .gene-link:hover { text-decoration: underline; }\n")
         f.write(".elite-yes { color: #27ae60; font-weight: bold; }\n")
         f.write(".elite-no { color: #95a5a6; }\n")
+        f.write(".tfbs-container { max-height: 150px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid #fafafa; border-radius: 4px; background: #fcfcfc; min-width: 250px; }\n")
+        f.write(".tfbs-pill { background: #e1f5fe; color: #0277bd; padding: 2px 8px; border-radius: 12px; font-size: 0.8em; border: 1px solid #b3e5fc; white-space: nowrap; }\n")
         f.write("</style>\n</head>\n<body>\n")
         
         f.write(f"<h1>Regulatory Elements for {html.escape(gene_info['symbol'])}</h1>\n")
@@ -56,25 +59,41 @@ def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=Non
         f.write("</div>\n")
 
         f.write("<div class='gene-section'>\n")
+        f.write("<div class='table-wrapper'>\n")
         f.write("<table>\n")
-        f.write("<tr><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Location</th><th>External Links</th><th>TFBSs</th></tr>\n")
+        f.write("<thead>\n")
+        f.write("<tr><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Association Evidence</th><th>Location</th><th>External Links</th><th>TFBSs</th></tr>\n")
+        f.write("</thead>\n")
+        f.write("<tbody>\n")
         
         for el in elements:
             elite_class = "elite-yes" if el['Elite'].lower() == "elite" else "elite-no"
             location_html = parse_bbcode_links(el['Location'], locuszoom_id=locuszoom_id, is_html=True)
             external_links_html = parse_bbcode_links(el['External Links'], locuszoom_id=locuszoom_id, is_html=True)
             
+            # Format TFBSs as pills
+            tfbss = el.get('TFBSs', 'None')
+            tfbs_html = ""
+            if tfbss and tfbss != "None":
+                pills = [f"<span class='tfbs-pill'>{html.escape(t.strip())}</span>" for t in tfbss.split(',')]
+                tfbs_html = f"<div class='tfbs-container'>{''.join(pills)}</div>"
+            else:
+                tfbs_html = "None"
+
             f.write(f"<tr>\n")
             f.write(f"<td><span class='ghid'>{html.escape(el['GHID'])}</span></td>\n")
             f.write(f"<td>{html.escape(el['GHtype'])}</td>\n")
             f.write(f"<td>{html.escape(str(el['Score']))}</td>\n")
             f.write(f"<td><span class='{elite_class}'>{html.escape(el['Elite'])}</span></td>\n")
+            f.write(f"<td>{html.escape(el.get('Association', '-'))}</td>\n")
             f.write(f"<td>{location_html}</td>\n")
             f.write(f"<td>{external_links_html}</td>\n")
-            f.write(f"<td>{html.escape(el['TFBSs'])}</td>\n")
+            f.write(f"<td>{tfbs_html}</td>\n")
             f.write(f"</tr>\n")
         
+        f.write("</tbody>\n")
         f.write("</table>\n")
+        f.write("</div>\n")
         f.write("</div>\n")
         f.write("</body>\n</html>\n")
 
@@ -177,9 +196,32 @@ def get_epd_promoters(chrom, start, end, verbose=False):
             print(f"    Warning: EPD fetch failed: {e}")
         return []
 
-def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locuszoom_id=None, verbose=False):
+def generate_gene_txt_report(gene_info, elements, output_file):
+    """Generates a human-readable text report."""
+    lines = []
+    lines.append(f"Gene: {gene_info['symbol']} - {gene_info['name']}")
+    lines.append(f"Location: chr{gene_info['chrom']}:{gene_info['start']}-{gene_info['end']}")
+    lines.append(f"Found {len(elements)} GeneHancer elements:")
+    lines.append("-" * 40)
+    
+    for el in elements:
+        elite_star = "*" if el['Elite'] == "Elite" else " "
+        lines.append(f"  [{el['GHID']}] {elite_star}{el['GHtype']:<18} | Score: {el['Score']:<4} | Elite: {el['Elite']}")
+        lines.append(f"    Association: {el.get('Association', '-')}")
+        lines.append(f"    Location:    {el['Location']}")
+        lines.append(f"    Sources:     {el['Sources']}")
+        lines.append(f"    External:    {el['External Links']}")
+        lines.append(f"    TFBSs:       {el['TFBSs']}")
+        lines.append("")
+    
+    report_content = "\n".join(lines)
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write(report_content)
+    return report_content
+
+def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locuszoom_id=None, verbose=False, filter_by_gene=False):
     """
-    Queries UCSC Genome Browser API for the specific 'geneHancerRegElements' track.
+    Queries UCSC Genome Browser API for GeneHancer elements and interactions.
     """
     search_start = max(0, start - window)
     search_end = end + window
@@ -192,8 +234,40 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
     epd_promoters = get_epd_promoters(chrom, search_start, search_end, verbose=verbose)
     window_tfbss = get_tfbss(chrom, search_start, search_end, verbose=verbose)
     
+    # Fetch Interactions to find distant elements targeting this gene
+    if verbose:
+        print(f"  Fetching GeneHancer interactions...")
+    
+    interactions_url = "https://api.genome.ucsc.edu/getData/track"
+    i_params = {
+        "genome": "hg38",
+        "track": "geneHancerInteractions",
+        "chrom": f"chr{chrom}", 
+        "start": search_start,
+        "end": search_end
+    }
+    
+    target_ghids = {} # GHID -> Association Methods string
+    try:
+        ir = requests.get(interactions_url, params=i_params)
+        idata = ir.json().get('geneHancerInteractions', [])
+        for item in idata:
+            if item.get('geneName') == gene_symbol:
+                ghid = item.get('geneHancerIdentifier')
+                method = item.get('geneAssociationMethods', 'Unknown')
+                # If multiple methods exist for same GHID (unlikely but possible), join them
+                if ghid in target_ghids:
+                    if method not in target_ghids[ghid]:
+                        target_ghids[ghid] += f", {method}"
+                else:
+                    target_ghids[ghid] = method
+    except Exception as e:
+        if verbose:
+            print(f"    Warning: Interaction fetch failed: {e}")
+
     if verbose:
         print(f"  Fetching GeneHancer elements...")
+    
     base_url = "https://api.genome.ucsc.edu/getData/track"
     params = {
         "genome": "hg38",
@@ -215,10 +289,28 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
         parsed_elements = []
         
         for item in track_data:
-            el_chrom = item.get('chrom')
+            el_id = item.get('name')
+            
+            # Filtering Logic:
+            # If filtering is ON, only include if it's in our interaction list OR it's a promoter very close to the gene
             el_start = item.get('chromStart')
             el_end = item.get('chromEnd')
-            el_id = item.get('name')
+            overlaps_gene = not (el_end < start or el_start > end)
+            is_target = el_id in target_ghids
+            
+            if filter_by_gene:
+                if not (is_target or overlaps_gene):
+                    continue
+
+            # Determine association evidence
+            if is_target:
+                association_evidence = target_ghids[el_id]
+            elif overlaps_gene and item.get('elementType') == 'Promoter':
+                association_evidence = "Physical Overlap (TSS)"
+            else:
+                association_evidence = "-"
+
+            el_chrom = item.get('chrom')
             el_score = item.get('score', 0)
             el_type = item.get('elementType', 'Unknown')
             el_sources = item.get('evidenceSources', '')
@@ -233,19 +325,15 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
             
             # Find overlapping external features
             ext_urls = []
-            
-            # Ensembl overlaps
             for ens in ensembl_features:
                 if not (ens['end'] < el_start or ens['start'] > el_end):
                     ens_id = ens['id']
                     url = f"https://www.ensembl.org/Homo_sapiens/Regulation/Summary?rf={ens_id}"
                     ext_urls.append(f"[url={url}]{ens_id}[/url]")
             
-            # EPD overlaps
             for epd in epd_promoters:
                 if not (epd['chromEnd'] < el_start or epd['chromStart'] > el_end):
                     epd_id = epd['name']
-                    # Using the working expasy.org domain as requested
                     url = f"https://epd.expasy.org/epd/cgi-bin/get_doc?db=hgEpdNew&format=genome&entry={epd_id}"
                     ext_urls.append(f"[url={url}]{epd_id}[/url]")
             
@@ -254,6 +342,7 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
             # Fetch TFBSs for this element from pre-fetched window data
             tfbss_names = []
             for tf in window_tfbss:
+                # BigBed track schema for encRegTfbsClustered uses chromStart/chromEnd
                 if not (tf['chromEnd'] < el_start or tf['chromStart'] > el_end):
                     if 'name' in tf:
                         tfbss_names.append(tf['name'])
@@ -264,6 +353,7 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
                 'GHtype': el_type,
                 'Score': el_score,
                 'Elite': el_elite,
+                'Association': association_evidence,
                 'Sources': el_sources,
                 'External Links': external_links,
                 'Location': bb_location,
@@ -289,6 +379,7 @@ def main():
     parser.add_argument("-a", "--all", action="store_true", help="Display all regulatory elements in terminal (default: show top 15).")
     parser.add_argument("-l", "--locuszoom", help="LocusZoom GWAS ID for location links.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging of API calls.")
+    parser.add_argument("-f", "--filter", action="store_true", help="Only show elements that explicitly target the queried gene.")
     parser.add_argument("--html", action="store_true", help="Generate an HTML report for each gene.")
     parser.add_argument("genes", nargs="*", help="Optional gene symbols to process.")
     
@@ -350,7 +441,8 @@ def main():
             symbol, 
             window=args.window,
             locuszoom_id=args.locuszoom,
-            verbose=args.verbose
+            verbose=args.verbose,
+            filter_by_gene=args.filter
         )
         
         # Store raw data
@@ -366,29 +458,29 @@ def main():
             
             all_results.extend(elements)
             
-            # Human readable display
-            print(f"Found {len(elements)} GeneHancer elements:")
-            
+            # Human readable display and text report
             # Sort by Elite status (Elite first) and then Score (Descending)
-            # True sorts after False, so (is_elite, score) with reverse=True puts Elite/High Score at top
             display_elements = sorted(
                 elements, 
                 key=lambda x: (x['Elite'] == "Elite", x['Score']), 
                 reverse=True
             )
             
-            # Use limit unless --all is specified
-            limit = len(display_elements) if args.all else 15
+            gene_txt_file = f"{symbol}.txt"
+            gene_txt_path = os.path.join(args.outdir, gene_txt_file) if args.outdir else gene_txt_file
             
-            for el in display_elements[:limit]:
-                elite_star = "*" if el['Elite'] == "Elite" else " "
-                print(f"  [{el['GHID']}] {elite_star}{el['GHtype']:<18} | Score: {el['Score']:<4} | {el['Location']}")
-                print(f"    Sources:  {el['Sources']}")
-                print(f"    External: {el['External Links']}")
-                print(f"    TFBSs:    {el['TFBSs']}")
+            report_text = generate_gene_txt_report(gene_info, display_elements, gene_txt_path)
+            
+            # Print to console (respecting limit if not --all)
+            limit = len(display_elements) if args.all else 15
+            # Each element in report_text takes about 6 lines (1 title + 4 fields + 1 blank)
+            # The header is 3 lines.
+            console_lines = report_text.split("\n")
+            max_console_line = limit * 6 + 3
+            print("\n".join(console_lines[:max_console_line]))
             
             if not args.all and len(display_elements) > 15:
-                print(f"  ... and {len(display_elements)-15} more.")
+                print(f"  ... and {len(display_elements)-15} more (full list in {gene_txt_path}).")
             print("-" * 40)
 
             if args.html:
@@ -412,7 +504,7 @@ def main():
     if all_results:
         df = pd.DataFrame(all_results)
         # Reorder columns for CSV
-        cols = ['Symbol', 'Name', 'GHID', 'GHtype', 'Score', 'Elite', 'Location', 'Sources', 'External Links', 'TFBSs']
+        cols = ['Symbol', 'Name', 'GHID', 'GHtype', 'Score', 'Elite', 'Association', 'Location', 'Sources', 'External Links', 'TFBSs']
         df = df[cols]
         
         # Sort CSV: Symbol (A-Z), Elite (Descending puts 'Elite' before '-'), Score (Descending)
