@@ -2,12 +2,13 @@
 
 # Check if input file is provided
 if [ $# -eq 0 ]; then
-    echo "Usage: $0 <genes_list_file> [output_directory]"
+    echo "Usage: $0 <genes_list_file> [output_directory] [locuszoom_id]"
     exit 1
 fi
 
 GENES_FILE=$1
 OUT_DIR=${2:-"."}
+LZ_ID=$3
 
 if [ ! -f "$GENES_FILE" ]; then
     echo "Error: File $GENES_FILE not found."
@@ -20,17 +21,23 @@ if [ ! -d "$OUT_DIR" ]; then
     mkdir -p "$OUT_DIR"
 fi
 
+# Prepare locuszoom argument if ID is provided
+LZ_ARG=""
+if [ -n "$LZ_ID" ]; then
+    LZ_ARG="--locuszoom $LZ_ID"
+fi
+
 while IFS= read -r gene || [[ -n "$gene" ]]; do
     # Skip empty lines
     [[ -z "$gene" ]] && continue
     
     echo "Processing $gene..."
     
-    # Run the python script with the --all flag and --outdir flag
+    # Run the python script with all relevant flags
     # Redirect stdout to a file in the output directory
-    python3 get_gene_enchancers_promoters.py "$gene" --all --outdir "$OUT_DIR" > "${OUT_DIR}/${gene}.txt"
+    python3 get_gene_enchancers_promoters.py "$gene" --all --outdir "$OUT_DIR" --html $LZ_ARG -v > "${OUT_DIR}/${gene}.txt"
     
-    echo "  Finished $gene. Saved to ${OUT_DIR}/${gene}.txt"
+    echo "  Finished $gene. Saved to ${OUT_DIR}/${gene}.txt and ${OUT_DIR}/${gene}.html"
     
     # Wait for 30 seconds before the next call
     echo "  Waiting 2 seconds..."

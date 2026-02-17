@@ -5,12 +5,29 @@ import argparse
 from collections import defaultdict
 import html
 
-def parse_bbcode_links(text):
-    """Converts [url=LINK]TEXT[/url] to <a href='LINK'>TEXT</a> for HTML."""
+def parse_bbcode_links(text, locuszoom_id=None, is_html=True):
+    """Converts [url=LINK]TEXT[/url] to HTML or clean text, handling locuszoom_id."""
     pattern = re.compile(r'\[url=(.*?)\](.*?)\[/url\]')
-    return pattern.sub(r"<a class='location-link' href='\1' target='_blank'>\2</a>", text)
+    
+    def replace(match):
+        url = match.group(1)
+        content = match.group(2)
+        
+        if "locuszoom.org" in url:
+            if not locuszoom_id:
+                return content
+            # Update ID in the URL if provided
+            url = re.sub(r'/gwas/\d+/', f'/gwas/{locuszoom_id}/', url)
+        
+        if is_html:
+            return f"<a class='location-link' href='{url}' target='_blank'>{content}</a>"
+        else:
+            # For text report, strip tags and just return the content
+            return content
 
-def generate_html_report(results, candidates, search_mode, expand, output_file):
+    return pattern.sub(replace, text)
+
+def generate_html_report(results, candidates, search_mode, expand, output_file, locuszoom_id=None):
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write("<!DOCTYPE html>\n<html>\n<head>\n")
         f.write("<title>Gene Binding Site Report</title>\n")
@@ -64,8 +81,8 @@ def generate_html_report(results, candidates, search_mode, expand, output_file):
                         seen_ghids.add(el['ghid'])
                         
                         elite_class = "elite-yes" if el['elite'].lower() == "elite" else "elite-no"
-                        location_html = parse_bbcode_links(el['location'])
-                        external_links_html = parse_bbcode_links(el['external'])
+                        location_html = parse_bbcode_links(el['location'], locuszoom_id=locuszoom_id, is_html=True)
+                        external_links_html = parse_bbcode_links(el['external'], locuszoom_id=locuszoom_id, is_html=True)
                         
                         f.write(f"<tr>\n")
                         f.write(f"<td><strong><a class='gene-link' href='{html.escape(target_url)}' target='_blank'>{html.escape(target)}</a></strong></td>\n")
@@ -104,6 +121,7 @@ def main():
     parser.add_argument("--expand", action="store_true", help="Output details of promoters/enhancers for each match.")
     parser.add_argument("--all-columns", action="store_true", help="Search all CSV columns (mimics grep).")
     parser.add_argument("--html", action="store_true", help="Generate an HTML report instead of plain text.")
+    parser.add_argument("-l", "--locuszoom", help="LocusZoom GWAS ID for location links.")
     args = parser.parse_args()
 
     search_dir = args.dir
@@ -180,7 +198,7 @@ def main():
             print(f"Error reading {filename}: {e}")
 
     if args.html:
-        generate_html_report(results, candidates, search_mode, collect_details, output_file)
+        generate_html_report(results, candidates, search_mode, collect_details, output_file, locuszoom_id=args.locuszoom)
     else:
         # Generate text report logic...
         report_lines = []
@@ -205,10 +223,14 @@ def main():
                             if el['ghid'] in seen_ghids:
                                 continue
                             seen_ghids.add(el['ghid'])
+                            
+                            clean_loc = parse_bbcode_links(el['location'], locuszoom_id=args.locuszoom, is_html=False)
+                            clean_ext = parse_bbcode_links(el['external'], locuszoom_id=args.locuszoom, is_html=False)
+                            
                             report_lines.append(f"    - {el['ghid']} ({el['type']})")
                             report_lines.append(f"      Score: {el['score']} | Elite: {el['elite']}")
-                            report_lines.append(f"      Location: {el['location']}")
-                            report_lines.append(f"      External: {el['external']}")
+                            report_lines.append(f"      Location: {clean_loc}")
+                            report_lines.append(f"      External: {clean_ext}")
                     report_lines.append("")
                 else:
                     line = f"{gene}: found in {len(matches)} other gene files: {', '.join(sorted(matches))}"

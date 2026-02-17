@@ -4,6 +4,79 @@ import time
 import argparse
 import os
 import json
+import re
+import html
+
+def parse_bbcode_links(text, locuszoom_id=None, is_html=True):
+    """Converts [url=LINK]TEXT[/url] to HTML or clean text, handling locuszoom_id."""
+    pattern = re.compile(r'\[url=(.*?)\](.*?)\[/url\]')
+    
+    def replace(match):
+        url = match.group(1)
+        content = match.group(2)
+        
+        if "locuszoom.org" in url:
+            if not locuszoom_id:
+                return content
+            # Update ID in the URL if provided
+            url = re.sub(r'/gwas/\d+/', f'/gwas/{locuszoom_id}/', url)
+        
+        if is_html:
+            return f"<a class='location-link' href='{url}' target='_blank'>{content}</a>"
+        else:
+            return content
+
+    return pattern.sub(replace, text)
+
+def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=None):
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write("<!DOCTYPE html>\n<html>\n<head>\n")
+        f.write(f"<title>Regulatory Elements for {gene_info['symbol']}</title>\n")
+        f.write("<style>\n")
+        f.write("body { font-family: sans-serif; margin: 20px; line-height: 1.6; color: #333; }\n")
+        f.write("h1 { color: #2c3e50; }\n")
+        f.write(".metadata { background: #f8f9fa; padding: 10px; border-radius: 4px; margin-bottom: 20px; }\n")
+        f.write("table { border-collapse: collapse; width: 100%; margin-top: 10px; }\n")
+        f.write("th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; }\n")
+        f.write("th { background-color: #f2f2f2; }\n")
+        f.write("tr:hover { background-color: #f5f5f5; }\n")
+        f.write(".gene-section { margin-bottom: 40px; border: 1px solid #eee; padding: 20px; border-radius: 8px; }\n")
+        f.write(".ghid { font-family: monospace; font-weight: bold; color: #e67e22; }\n")
+        f.write(".location-link, .gene-link { color: #3498db; text-decoration: none; }\n")
+        f.write(".location-link:hover, .gene-link:hover { text-decoration: underline; }\n")
+        f.write(".elite-yes { color: #27ae60; font-weight: bold; }\n")
+        f.write(".elite-no { color: #95a5a6; }\n")
+        f.write("</style>\n</head>\n<body>\n")
+        
+        f.write(f"<h1>Regulatory Elements for {html.escape(gene_info['symbol'])}</h1>\n")
+        f.write("<div class='metadata'>\n")
+        f.write(f"<p><strong>Full Name:</strong> {html.escape(gene_info['name'])}</p>\n")
+        f.write(f"<p><strong>Location:</strong> chr{gene_info['chrom']}:{gene_info['start']}-{gene_info['end']}</p>\n")
+        f.write(f"<p><strong>Date:</strong> {os.popen('date').read().strip()}</p>\n")
+        f.write("</div>\n")
+
+        f.write("<div class='gene-section'>\n")
+        f.write("<table>\n")
+        f.write("<tr><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Location</th><th>External Links</th><th>TFBSs</th></tr>\n")
+        
+        for el in elements:
+            elite_class = "elite-yes" if el['Elite'].lower() == "elite" else "elite-no"
+            location_html = parse_bbcode_links(el['Location'], locuszoom_id=locuszoom_id, is_html=True)
+            external_links_html = parse_bbcode_links(el['External Links'], locuszoom_id=locuszoom_id, is_html=True)
+            
+            f.write(f"<tr>\n")
+            f.write(f"<td><span class='ghid'>{html.escape(el['GHID'])}</span></td>\n")
+            f.write(f"<td>{html.escape(el['GHtype'])}</td>\n")
+            f.write(f"<td>{html.escape(str(el['Score']))}</td>\n")
+            f.write(f"<td><span class='{elite_class}'>{html.escape(el['Elite'])}</span></td>\n")
+            f.write(f"<td>{location_html}</td>\n")
+            f.write(f"<td>{external_links_html}</td>\n")
+            f.write(f"<td>{html.escape(el['TFBSs'])}</td>\n")
+            f.write(f"</tr>\n")
+        
+        f.write("</table>\n")
+        f.write("</div>\n")
+        f.write("</body>\n</html>\n")
 
 def get_gene_info(gene_symbol):
     """
@@ -38,10 +111,13 @@ def get_gene_info(gene_symbol):
         print(f"Error fetching {gene_symbol} from Ensembl: {e}")
         return None
 
-def get_tfbss(chrom, start, end):
+def get_tfbss(chrom, start, end, verbose=False):
     """
     Queries UCSC for Transcription Factor Binding Sites in a region.
+    Returns list of dictionaries with name, chromStart, chromEnd.
     """
+    if verbose:
+        print(f"  Fetching TFBSs for {chrom}:{start}-{end}...")
     base_url = "https://api.genome.ucsc.edu/getData/track"
     params = {
         "genome": "hg38",
@@ -53,16 +129,19 @@ def get_tfbss(chrom, start, end):
     try:
         r = requests.get(base_url, params=params)
         data = r.json()
-        track_data = data.get('encRegTfbsClustered', [])
-        return [item['name'] for item in track_data if 'name' in item]
-    except:
+        return data.get('encRegTfbsClustered', [])
+    except Exception as e:
+        if verbose:
+            print(f"    Warning: TFBS fetch failed: {e}")
         return []
 
-def get_ensembl_regulatory_features(chrom, start, end):
+def get_ensembl_regulatory_features(chrom, start, end, verbose=False):
     """
     Queries Ensembl for regulatory features in a region.
     Returns a list of dicts with id, start, end, type.
     """
+    if verbose:
+        print(f"  Fetching Ensembl regulatory features for {chrom}:{start}-{end}...")
     server = "https://rest.ensembl.org"
     ext = f"/overlap/region/homo_sapiens/{chrom}:{start}-{end}?feature=regulatory"
     try:
@@ -70,13 +149,17 @@ def get_ensembl_regulatory_features(chrom, start, end):
         if r.ok:
             return r.json()
         return []
-    except:
+    except Exception as e:
+        if verbose:
+            print(f"    Warning: Ensembl fetch failed: {e}")
         return []
 
-def get_epd_promoters(chrom, start, end):
+def get_epd_promoters(chrom, start, end, verbose=False):
     """
     Queries UCSC for EPDnew promoters in a region.
     """
+    if verbose:
+        print(f"  Fetching EPD promoters for {chrom}:{start}-{end}...")
     base_url = "https://api.genome.ucsc.edu/getData/track"
     params = {
         "genome": "hg38",
@@ -89,20 +172,28 @@ def get_epd_promoters(chrom, start, end):
         r = requests.get(base_url, params=params)
         data = r.json()
         return data.get('epdNewPromoter', [])
-    except:
+    except Exception as e:
+        if verbose:
+            print(f"    Warning: EPD fetch failed: {e}")
         return []
 
-def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000):
+def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locuszoom_id=None, verbose=False):
     """
     Queries UCSC Genome Browser API for the specific 'geneHancerRegElements' track.
     """
     search_start = max(0, start - window)
     search_end = end + window
     
+    if verbose:
+        print(f"Querying regulatory data for {gene_symbol} in {window}bp window...")
+
     # Pre-fetch external data for the entire window
-    ensembl_features = get_ensembl_regulatory_features(chrom, search_start, search_end)
-    epd_promoters = get_epd_promoters(chrom, search_start, search_end)
+    ensembl_features = get_ensembl_regulatory_features(chrom, search_start, search_end, verbose=verbose)
+    epd_promoters = get_epd_promoters(chrom, search_start, search_end, verbose=verbose)
+    window_tfbss = get_tfbss(chrom, search_start, search_end, verbose=verbose)
     
+    if verbose:
+        print(f"  Fetching GeneHancer elements...")
     base_url = "https://api.genome.ucsc.edu/getData/track"
     params = {
         "genome": "hg38",
@@ -133,9 +224,12 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000):
             el_sources = item.get('evidenceSources', '')
             el_elite = item.get('eliteness', '-')
             
-            # Create BBCode URL for Location
+            # Create BBCode URL for Location if locuszoom_id is provided
             clean_chrom = el_chrom.replace('chr', '')
-            bb_location = f"[url=https://my.locuszoom.org/gwas/894183/region/?chrom={clean_chrom}&start={el_start}&end={el_end}]{el_chrom}:{el_start}-{el_end}[/url]"
+            if locuszoom_id:
+                bb_location = f"[url=https://my.locuszoom.org/gwas/{locuszoom_id}/region/?chrom={clean_chrom}&start={el_start}&end={el_end}]{el_chrom}:{el_start}-{el_end}[/url]"
+            else:
+                bb_location = f"{el_chrom}:{el_start}-{el_end}"
             
             # Find overlapping external features
             ext_urls = []
@@ -157,8 +251,12 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000):
             
             external_links = ", ".join(ext_urls) if ext_urls else "None"
             
-            # Fetch TFBSs for this element
-            tfbss = get_tfbss(chrom, el_start, el_end)
+            # Fetch TFBSs for this element from pre-fetched window data
+            tfbss_names = []
+            for tf in window_tfbss:
+                if not (tf['chromEnd'] < el_start or tf['chromStart'] > el_end):
+                    if 'name' in tf:
+                        tfbss_names.append(tf['name'])
             
             parsed_elements.append({
                 'Symbol': gene_symbol,
@@ -169,7 +267,7 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000):
                 'Sources': el_sources,
                 'External Links': external_links,
                 'Location': bb_location,
-                'TFBSs': ", ".join(tfbss) if tfbss else "None",
+                'TFBSs': ", ".join(tfbss_names) if tfbss_names else "None",
                 'chrom': el_chrom,
                 'start': el_start,
                 'end': el_end
@@ -189,6 +287,9 @@ def main():
     parser.add_argument("-w", "--window", type=int, default=50000, help="Search window around gene in bp (default: 50000).")
     parser.add_argument("-r", "--raw", help="File to save raw API responses (default: raw_data_{genes}.json).")
     parser.add_argument("-a", "--all", action="store_true", help="Display all regulatory elements in terminal (default: show top 15).")
+    parser.add_argument("-l", "--locuszoom", help="LocusZoom GWAS ID for location links.")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging of API calls.")
+    parser.add_argument("--html", action="store_true", help="Generate an HTML report for each gene.")
     parser.add_argument("genes", nargs="*", help="Optional gene symbols to process.")
     
     args = parser.parse_args()
@@ -242,7 +343,15 @@ def main():
         print(f"Gene: {gene_info['symbol']} - {gene_info['name']}")
         print(f"Location: chr{gene_info['chrom']}:{gene_info['start']}-{gene_info['end']}")
         
-        elements, raw_ucsc = get_regulatory_elements(gene_info['chrom'], gene_info['start'], gene_info['end'], symbol, window=args.window)
+        elements, raw_ucsc = get_regulatory_elements(
+            gene_info['chrom'], 
+            gene_info['start'], 
+            gene_info['end'], 
+            symbol, 
+            window=args.window,
+            locuszoom_id=args.locuszoom,
+            verbose=args.verbose
+        )
         
         # Store raw data
         raw_responses[symbol] = {
@@ -281,6 +390,15 @@ def main():
             if not args.all and len(display_elements) > 15:
                 print(f"  ... and {len(display_elements)-15} more.")
             print("-" * 40)
+
+            if args.html:
+                gene_html_file = f"{symbol}.html"
+                if args.outdir:
+                    gene_html_path = os.path.join(args.outdir, gene_html_file)
+                else:
+                    gene_html_path = gene_html_file
+                generate_gene_html_report(gene_info, display_elements, gene_html_path, locuszoom_id=args.locuszoom)
+                print(f"  -> HTML report saved to {gene_html_path}")
         else:
             print("  -> No elements found.")
             
