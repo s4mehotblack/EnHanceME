@@ -65,7 +65,32 @@ This will create a folder named `Batch_Results` containing:
 - `{GENE}.html`: Modern visual report.
 - `gene_regulatory_elements_...csv`: Consolidated raw data for all genes.
 
-### 3. Analyzing Interactions
+### 3. Offline Reprocessing
+
+The script uses a **"Data Bundle"** format (stored in JSON) that saves the raw responses from all APIs (Regulatory Elements, Interactions, TFBS, etc.). This allows you to regenerate reports or change analysis logic without hitting the network.
+
+```bash
+# Reprocess a single JSON bundle
+python3 get_gene_enchancers_promoters.py --json-input MyResults/raw_data_SOX6.json --html --filter
+
+# Bulk reprocess an entire directory
+./reprocess_reports.sh Batch_Results 894183 --filter
+```
+
+**Benefits of Reprocessing:**
+- **Instant Layout Testing**: Update HTML/CSS styling across all genes instantly.
+- **Toggle Filtering**: Switch between showing all nearby elements and only confirmed targets (`--filter`).
+- **Adjust Window**: Reduce the search window size offline (must be smaller than the original fetched window).
+
+### 4. Upgrading Old Data
+
+If you have JSON files created before Feb 2026, they use an older format. Use the upgrade script to make them compatible with the new pipeline.
+
+```bash
+python3 upgrade_raw_data.py old_results/raw_data_SOX6.json
+```
+
+### 5. Analyzing Interactions
 
 Analyze the generated CSV files to see how your candidate genes might regulate each other or share common targets.
 

@@ -219,9 +219,10 @@ def generate_gene_txt_report(gene_info, elements, output_file):
         f.write(report_content)
     return report_content
 
-def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locuszoom_id=None, verbose=False, filter_by_gene=False):
+def fetch_regulatory_data(chrom, start, end, gene_symbol, window=50000, verbose=False):
     """
-    Queries UCSC Genome Browser API for GeneHancer elements and interactions.
+    Fetches all raw data required for a gene from various APIs.
+    Returns a dictionary bundle of raw responses.
     """
     search_start = max(0, start - window)
     search_end = end + window
@@ -229,15 +230,18 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
     if verbose:
         print(f"Querying regulatory data for {gene_symbol} in {window}bp window...")
 
-    # Pre-fetch external data for the entire window
+    # 1. Ensembl Regulatory Features
     ensembl_features = get_ensembl_regulatory_features(chrom, search_start, search_end, verbose=verbose)
+    
+    # 2. EPD Promoters
     epd_promoters = get_epd_promoters(chrom, search_start, search_end, verbose=verbose)
+    
+    # 3. Window TFBSs
     window_tfbss = get_tfbss(chrom, search_start, search_end, verbose=verbose)
     
-    # Fetch Interactions to find distant elements targeting this gene
+    # 4. GeneHancer Interactions
     if verbose:
         print(f"  Fetching GeneHancer interactions...")
-    
     interactions_url = "https://api.genome.ucsc.edu/getData/track"
     i_params = {
         "genome": "hg38",
@@ -246,28 +250,16 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
         "start": search_start,
         "end": search_end
     }
-    
-    target_ghids = {} # GHID -> Association Methods string
+    interactions_data = []
     try:
         ir = requests.get(interactions_url, params=i_params)
-        idata = ir.json().get('geneHancerInteractions', [])
-        for item in idata:
-            if item.get('geneName') == gene_symbol:
-                ghid = item.get('geneHancerIdentifier')
-                method = item.get('geneAssociationMethods', 'Unknown')
-                # If multiple methods exist for same GHID (unlikely but possible), join them
-                if ghid in target_ghids:
-                    if method not in target_ghids[ghid]:
-                        target_ghids[ghid] += f", {method}"
-                else:
-                    target_ghids[ghid] = method
+        interactions_data = ir.json().get('geneHancerInteractions', [])
     except Exception as e:
-        if verbose:
-            print(f"    Warning: Interaction fetch failed: {e}")
+        if verbose: print(f"    Warning: Interaction fetch failed: {e}")
 
+    # 5. GeneHancer Regulatory Elements
     if verbose:
         print(f"  Fetching GeneHancer elements...")
-    
     base_url = "https://api.genome.ucsc.edu/getData/track"
     params = {
         "genome": "hg38",
@@ -276,98 +268,118 @@ def get_regulatory_elements(chrom, start, end, gene_symbol, window=50000, locusz
         "start": search_start,
         "end": search_end
     }
-    
+    elements_data = []
+    raw_api_response = {}
     try:
         r = requests.get(base_url, params=params)
-        data = r.json()
-        
-        if 'error' in data:
-            print(f"  API Error for {gene_symbol}: {data['error']}")
-            return [], data
-
-        track_data = data.get('geneHancerRegElements', [])
-        parsed_elements = []
-        
-        for item in track_data:
-            el_id = item.get('name')
-            
-            # Filtering Logic:
-            # If filtering is ON, only include if it's in our interaction list OR it's a promoter very close to the gene
-            el_start = item.get('chromStart')
-            el_end = item.get('chromEnd')
-            overlaps_gene = not (el_end < start or el_start > end)
-            is_target = el_id in target_ghids
-            
-            if filter_by_gene:
-                if not (is_target or overlaps_gene):
-                    continue
-
-            # Determine association evidence
-            if is_target:
-                association_evidence = target_ghids[el_id]
-            elif overlaps_gene and item.get('elementType') == 'Promoter':
-                association_evidence = "Physical Overlap (TSS)"
-            else:
-                association_evidence = "-"
-
-            el_chrom = item.get('chrom')
-            el_score = item.get('score', 0)
-            el_type = item.get('elementType', 'Unknown')
-            el_sources = item.get('evidenceSources', '')
-            el_elite = item.get('eliteness', '-')
-            
-            # Create BBCode URL for Location if locuszoom_id is provided
-            clean_chrom = el_chrom.replace('chr', '')
-            if locuszoom_id:
-                bb_location = f"[url=https://my.locuszoom.org/gwas/{locuszoom_id}/region/?chrom={clean_chrom}&start={el_start}&end={el_end}]{el_chrom}:{el_start}-{el_end}[/url]"
-            else:
-                bb_location = f"{el_chrom}:{el_start}-{el_end}"
-            
-            # Find overlapping external features
-            ext_urls = []
-            for ens in ensembl_features:
-                if not (ens['end'] < el_start or ens['start'] > el_end):
-                    ens_id = ens['id']
-                    url = f"https://www.ensembl.org/Homo_sapiens/Regulation/Summary?rf={ens_id}"
-                    ext_urls.append(f"[url={url}]{ens_id}[/url]")
-            
-            for epd in epd_promoters:
-                if not (epd['chromEnd'] < el_start or epd['chromStart'] > el_end):
-                    epd_id = epd['name']
-                    url = f"https://epd.expasy.org/epd/cgi-bin/get_doc?db=hgEpdNew&format=genome&entry={epd_id}"
-                    ext_urls.append(f"[url={url}]{epd_id}[/url]")
-            
-            external_links = ", ".join(ext_urls) if ext_urls else "None"
-            
-            # Fetch TFBSs for this element from pre-fetched window data
-            tfbss_names = []
-            for tf in window_tfbss:
-                # BigBed track schema for encRegTfbsClustered uses chromStart/chromEnd
-                if not (tf['chromEnd'] < el_start or tf['chromStart'] > el_end):
-                    if 'name' in tf:
-                        tfbss_names.append(tf['name'])
-            
-            parsed_elements.append({
-                'Symbol': gene_symbol,
-                'GHID': el_id,
-                'GHtype': el_type,
-                'Score': el_score,
-                'Elite': el_elite,
-                'Association': association_evidence,
-                'Sources': el_sources,
-                'External Links': external_links,
-                'Location': bb_location,
-                'TFBSs': ", ".join(tfbss_names) if tfbss_names else "None",
-                'chrom': el_chrom,
-                'start': el_start,
-                'end': el_end
-            })
-            
-        return parsed_elements, data
-        
+        raw_api_response = r.json()
+        elements_data = raw_api_response.get('geneHancerRegElements', [])
     except Exception as e:
-        print(f"Error querying UCSC for {gene_symbol}: {e}")
-        return [], None
+        if verbose: print(f"    Warning: Elements fetch failed: {e}")
+
+    return {
+        'ensembl_reg': ensembl_features,
+        'epd_promoters': epd_promoters,
+        'window_tfbss': window_tfbss,
+        'interactions': interactions_data,
+        'genehancer_elements': elements_data,
+        'raw_api_response': raw_api_response # for backwards compatibility or debugging
+    }
+
+def process_regulatory_data(raw_bundle, gene_symbol, gene_coords, locuszoom_id=None, filter_by_gene=False):
+    """
+    Processes a raw data bundle into the parsed elements list.
+    Does NOT perform any API calls.
+    """
+    gene_start, gene_end = gene_coords
+    
+    # Map interactions for this gene
+    target_ghids = {}
+    interactions = raw_bundle.get('interactions', [])
+    for item in interactions:
+        if item.get('geneName') == gene_symbol:
+            ghid = item.get('geneHancerIdentifier')
+            method = item.get('geneAssociationMethods', 'Unknown')
+            if ghid in target_ghids:
+                if method not in target_ghids[ghid]:
+                    target_ghids[ghid] += f", {method}"
+            else:
+                target_ghids[ghid] = method
+
+    parsed_elements = []
+    genehancer_elements = raw_bundle.get('genehancer_elements', [])
+    if not genehancer_elements and 'raw_api_response' in raw_bundle:
+        # Compatibility fallback for first version of bundle
+        genehancer_elements = raw_bundle['raw_api_response'].get('geneHancerRegElements', [])
+
+    for item in genehancer_elements:
+        el_id = item.get('name')
+        el_start = item.get('chromStart')
+        el_end = item.get('chromEnd')
+        
+        # Filtering logic
+        overlaps_gene = not (el_end < gene_start or el_start > gene_end)
+        is_target = el_id in target_ghids
+        
+        if filter_by_gene:
+            if not (is_target or overlaps_gene):
+                continue
+
+        # Determine association evidence
+        if is_target:
+            association_evidence = target_ghids[el_id]
+        elif overlaps_gene and item.get('elementType') == 'Promoter':
+            association_evidence = "Physical Overlap (TSS)"
+        else:
+            association_evidence = "-"
+
+        # External Link overlap detection
+        ext_urls = []
+        for ens in raw_bundle.get('ensembl_reg', []):
+            if not (ens['end'] < el_start or ens['start'] > el_end):
+                ens_id = ens['id']
+                url = f"https://www.ensembl.org/Homo_sapiens/Regulation/Summary?rf={ens_id}"
+                ext_urls.append(f"[url={url}]{ens_id}[/url]")
+        
+        for epd in raw_bundle.get('epd_promoters', []):
+            if not (epd['chromEnd'] < el_start or epd['chromStart'] > el_end):
+                epd_id = epd['name']
+                url = f"https://epd.expasy.org/epd/cgi-bin/get_doc?db=hgEpdNew&format=genome&entry={epd_id}"
+                ext_urls.append(f"[url={url}]{epd_id}[/url]")
+        
+        # TFBS overlap detection
+        tfbss_names = []
+        window_tfbss = raw_bundle.get('window_tfbss', [])
+        for tf in window_tfbss:
+            if not (tf.get('chromEnd', 0) < el_start or tf.get('chromStart', 0) > el_end):
+                if 'name' in tf:
+                    tfbss_names.append(tf['name'])
+        
+        el_chrom = item.get('chrom')
+        # Create BBCode URL
+        clean_chrom = el_chrom.replace('chr', '')
+        if locuszoom_id:
+            bb_location = f"[url=https://my.locuszoom.org/gwas/{locuszoom_id}/region/?chrom={clean_chrom}&start={el_start}&end={el_end}]{el_chrom}:{el_start}-{el_end}[/url]"
+        else:
+            bb_location = f"{el_chrom}:{el_start}-{el_end}"
+
+        parsed_elements.append({
+            'Symbol': gene_symbol,
+            'GHID': el_id,
+            'GHtype': item.get('elementType', 'Unknown'),
+            'Score': item.get('score', 0),
+            'Elite': item.get('eliteness', '-'),
+            'Association': association_evidence,
+            'Sources': item.get('evidenceSources', ''),
+            'External Links': ", ".join(ext_urls) if ext_urls else "None",
+            'Location': bb_location,
+            'TFBSs': ", ".join(tfbss_names) if tfbss_names else "None",
+            'chrom': el_chrom,
+            'start': el_start,
+            'end': el_end
+        })
+    
+    return parsed_elements
 
 def main():
     parser = argparse.ArgumentParser(description="Fetch GeneHancer regulatory elements (promoters/enhancers) for genes.")
@@ -381,6 +393,7 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging of API calls.")
     parser.add_argument("-f", "--filter", action="store_true", help="Only show elements that explicitly target the queried gene.")
     parser.add_argument("--html", action="store_true", help="Generate an HTML report for each gene.")
+    parser.add_argument("--json-input", help="Process data from an existing raw JSON file instead of querying APIs.")
     parser.add_argument("genes", nargs="*", help="Optional gene symbols to process.")
     
     args = parser.parse_args()
@@ -388,96 +401,119 @@ def main():
     if args.outdir and not os.path.exists(args.outdir):
         os.makedirs(args.outdir)
 
-    genes_list = []
-    if args.input:
-        if os.path.exists(args.input):
-            with open(args.input, 'r') as f:
-                genes_list = [line.strip() for line in f if line.strip()]
-        else:
-            print(f"Error: Input file '{args.input}' not found.")
-            return
-    elif args.genes:
-        genes_list = args.genes
-    else:
-        genes_list = ["CA10", "OR5V1"]
+    all_results = []
+    raw_responses = {}
+    genes_to_process = []
 
-    if not genes_list:
-        print("No genes provided to process.")
+    if args.json_input:
+        if not os.path.exists(args.json_input):
+            print(f"Error: JSON input file '{args.json_input}' not found.")
+            return
+        with open(args.json_input, 'r') as f:
+            raw_responses = json.load(f)
+        genes_to_process = list(raw_responses.keys())
+        print(f"Loaded data for {len(genes_to_process)} genes from JSON.")
+    else:
+        genes_list = []
+        if args.input:
+            if os.path.exists(args.input):
+                with open(args.input, 'r') as f:
+                    genes_list = [line.strip() for line in f if line.strip()]
+            else:
+                print(f"Error: Input file '{args.input}' not found.")
+                return
+        elif args.genes:
+            genes_list = args.genes
+        
+        genes_to_process = genes_list
+
+    if not genes_to_process:
+        print("No genes to process.")
         return
 
-    # Generate dynamic filenames based on genes
-    gene_suffix = "_".join(genes_list[:3])
-    if len(genes_list) > 3:
-        gene_suffix += f"_plus_{len(genes_list)-3}_more"
+    # Generate dynamic filenames
+    gene_suffix = "_".join(genes_to_process[:3])
+    if len(genes_to_process) > 3:
+        gene_suffix += f"_plus_{len(genes_to_process)-3}_more"
     
     output_filename = args.output if args.output else f"gene_regulatory_elements_{gene_suffix}.csv"
     raw_filename = args.raw if args.raw else f"raw_data_{gene_suffix}.json"
 
-    if args.outdir:
-        output_file = os.path.join(args.outdir, output_filename)
-        raw_file = os.path.join(args.outdir, raw_filename)
-    else:
-        output_file = output_filename
-        raw_file = raw_filename
+    output_file = os.path.join(args.outdir, output_filename) if args.outdir else output_filename
+    raw_file = os.path.join(args.outdir, raw_filename) if args.outdir else raw_filename
 
-    all_results = []
-    raw_responses = {}
+    print(f"Processing {len(genes_to_process)} genes...\n")
 
-    print(f"Processing {len(genes_list)} genes...\n")
-
-    for symbol in genes_list:
-        gene_info = get_gene_info(symbol)
-        if not gene_info:
-            print(f"Skipping {symbol} (Info not found).")
-            continue
+    for symbol in genes_to_process:
+        if args.json_input:
+            # Load from bundle
+            gene_data = raw_responses.get(symbol)
+            if not gene_data or 'gene_info' not in gene_data:
+                print(f"Skipping {symbol} (Missing data in JSON).")
+                continue
             
+            loaded_info = gene_data['gene_info']
+            # If it's the raw Ensembl format, convert it to our friendly format
+            if 'display_name' in loaded_info and 'symbol' not in loaded_info:
+                description = loaded_info.get('description', '')
+                gene_name = description.split(' [')[0] if ' [' in description else description
+                gene_info = {
+                    'symbol': loaded_info['display_name'],
+                    'name': gene_name,
+                    'chrom': loaded_info['seq_region_name'],
+                    'start': loaded_info['start'],
+                    'end': loaded_info['end'],
+                    'strand': loaded_info['strand'],
+                    'raw': loaded_info
+                }
+            else:
+                gene_info = loaded_info
+            
+            raw_bundle = gene_data
+        else:
+            # Fetch from API
+            gene_info = get_gene_info(symbol)
+            if not gene_info:
+                print(f"Skipping {symbol} (Info not found).")
+                continue
+            
+            raw_bundle = fetch_regulatory_data(
+                gene_info['chrom'], 
+                gene_info['start'], 
+                gene_info['end'], 
+                symbol, 
+                window=args.window,
+                verbose=args.verbose
+            )
+            raw_bundle['gene_info'] = gene_info
+            raw_responses[symbol] = raw_bundle
+            time.sleep(0.5)
+
         print(f"Gene: {gene_info['symbol']} - {gene_info['name']}")
         print(f"Location: chr{gene_info['chrom']}:{gene_info['start']}-{gene_info['end']}")
         
-        elements, raw_ucsc = get_regulatory_elements(
-            gene_info['chrom'], 
-            gene_info['start'], 
-            gene_info['end'], 
+        elements = process_regulatory_data(
+            raw_bundle, 
             symbol, 
-            window=args.window,
+            (gene_info['start'], gene_info['end']),
             locuszoom_id=args.locuszoom,
-            verbose=args.verbose,
             filter_by_gene=args.filter
         )
         
-        # Store raw data
-        raw_responses[symbol] = {
-            'ensembl': gene_info['raw'],
-            'ucsc_genehancer': raw_ucsc
-        }
-        
         if elements:
-            # Add Gene Name to each element for the final CSV
             for el in elements:
                 el['Name'] = gene_info['name']
-            
             all_results.extend(elements)
             
-            # Human readable display and text report
-            # Sort by Elite status (Elite first) and then Score (Descending)
-            display_elements = sorted(
-                elements, 
-                key=lambda x: (x['Elite'] == "Elite", x['Score']), 
-                reverse=True
-            )
+            display_elements = sorted(elements, key=lambda x: (x['Elite'] == "Elite", x['Score']), reverse=True)
             
             gene_txt_file = f"{symbol}.txt"
             gene_txt_path = os.path.join(args.outdir, gene_txt_file) if args.outdir else gene_txt_file
-            
             report_text = generate_gene_txt_report(gene_info, display_elements, gene_txt_path)
             
-            # Print to console (respecting limit if not --all)
             limit = len(display_elements) if args.all else 15
-            # Each element in report_text takes about 6 lines (1 title + 4 fields + 1 blank)
-            # The header is 3 lines.
             console_lines = report_text.split("\n")
-            max_console_line = limit * 6 + 3
-            print("\n".join(console_lines[:max_console_line]))
+            print("\n".join(console_lines[:limit * 6 + 3]))
             
             if not args.all and len(display_elements) > 15:
                 print(f"  ... and {len(display_elements)-15} more (full list in {gene_txt_path}).")
@@ -485,34 +521,23 @@ def main():
 
             if args.html:
                 gene_html_file = f"{symbol}.html"
-                if args.outdir:
-                    gene_html_path = os.path.join(args.outdir, gene_html_file)
-                else:
-                    gene_html_path = gene_html_file
+                gene_html_path = os.path.join(args.outdir, gene_html_file) if args.outdir else gene_html_file
                 generate_gene_html_report(gene_info, display_elements, gene_html_path, locuszoom_id=args.locuszoom)
                 print(f"  -> HTML report saved to {gene_html_path}")
         else:
             print("  -> No elements found.")
-            
-        time.sleep(0.5)
 
-    # Save raw responses
-    with open(raw_file, 'w') as f:
-        json.dump(raw_responses, f, indent=2)
-    print(f"\nSaved raw API responses to '{raw_file}'")
+    # Save raw responses (only if we didn't just read them)
+    if not args.json_input:
+        with open(raw_file, 'w') as f:
+            json.dump(raw_responses, f, indent=2)
+        print(f"\nSaved raw API responses to '{raw_file}'")
 
     if all_results:
         df = pd.DataFrame(all_results)
-        # Reorder columns for CSV
         cols = ['Symbol', 'Name', 'GHID', 'GHtype', 'Score', 'Elite', 'Association', 'Location', 'Sources', 'External Links', 'TFBSs']
         df = df[cols]
-        
-        # Sort CSV: Symbol (A-Z), Elite (Descending puts 'Elite' before '-'), Score (Descending)
-        df_sorted = df.sort_values(
-            by=['Symbol', 'Elite', 'Score'], 
-            ascending=[True, False, False]
-        )
-        
+        df_sorted = df.sort_values(by=['Symbol', 'Elite', 'Score'], ascending=[True, False, False])
         df_sorted.to_csv(output_file, index=False)
         print(f"Saved complete results to '{output_file}'")
     else:

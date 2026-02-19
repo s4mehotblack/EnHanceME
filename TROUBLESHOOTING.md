@@ -87,6 +87,15 @@ In previous versions, `run_batch_genes.sh` used `>` redirection to save logs. Th
 *   Check the console output for real-time progress.
 *   Check the `{GENE}.txt` file in your output folder for the detailed API logs.
 
-### Analysis Script: Single Gene vs List
-The `analyse_gene_interactions.py` script requires either `-i` (a file list) or `-g` (a single symbol). 
-*   If the report name isn't what you expected, remember that the script automatically prefixes the report with the name of the input file or the gene symbol provided.
+## 6. Offline Reprocessing Issues
+
+### "No elements found" after reprocessing with --filter
+If you are reprocessing data that was recently "upgraded" from the old format:
+- **Cause**: The old format did not capture "Interaction Metadata" (the `geneHancerInteractions` track). The `--filter` flag requires this data to justify keeping distal enhancers.
+- **Result**: The script only keeps elements that physically overlap the gene (promoters) and discards all others because it has no record of them targeting your gene.
+- **Solution**: Run the reprocessor **without** the `--filter` flag. This will show all elements in the original search window. To get full interaction evidence, you must re-fetch the gene from the API using the current version of the script.
+
+### JSON KeyError: 'symbol'
+If you see a `KeyError: 'symbol'` when reprocessing:
+- **Cause**: You are trying to process an older JSON schema directly.
+- **Solution**: Run `python3 upgrade_raw_data.py <file>` first to convert it to the modern schema. The main script also includes a compatibility layer, but upgrading the file is safer for bulk runs.
