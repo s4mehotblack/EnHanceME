@@ -1,4 +1,4 @@
-import requests
+import urllib.request
 import pandas as pd
 import time
 import argparse
@@ -6,6 +6,32 @@ import os
 import json
 import re
 import html
+from datetime import datetime
+
+def api_get(url, headers=None, verbose=False):
+    """Lighter wrapper for API calls using urllib to avoid 'requests' library stalls."""
+    req_headers = headers or {}
+    if "Content-Type" not in req_headers:
+        req_headers["Content-Type"] = "application/json"
+    
+    try:
+        req = urllib.request.Request(url, headers=req_headers)
+        # Use a generous 60s timeout to prevent infinite hangs but allow for slow API responses
+        with urllib.request.urlopen(req, timeout=60) as response:
+            return json.loads(response.read().decode('utf-8'))
+    except urllib.error.URLError as e:
+        # Explicitly check for timeouts
+        if isinstance(e.reason, TimeoutError):
+            print(f"\n[!!!] TIMEOUT ERROR: The request to {url} timed out after 60 seconds.")
+            print("      This element or gene may have missing information in the report.")
+        else:
+            if verbose:
+                print(f"    API Call failed: {url} - Error: {e}")
+        return None
+    except Exception as e:
+        if verbose:
+            print(f"    Unexpected error in API Call: {url} - Error: {e}")
+        return None
 
 def parse_bbcode_links(text, locuszoom_id=None, is_html=True):
     """Converts [url=LINK]TEXT[/url] to HTML or clean text, handling locuszoom_id."""
@@ -55,7 +81,7 @@ def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=Non
         f.write("<div class='metadata'>\n")
         f.write(f"<p><strong>Full Name:</strong> {html.escape(gene_info['name'])}</p>\n")
         f.write(f"<p><strong>Location:</strong> chr{gene_info['chrom']}:{gene_info['start']}-{gene_info['end']}</p>\n")
-        f.write(f"<p><strong>Date:</strong> {os.popen('date').read().strip()}</p>\n")
+        f.write(f"<p><strong>Date:</strong> {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>\n")
         f.write("</div>\n")
 
         f.write("<div class='gene-section'>\n")
@@ -97,20 +123,19 @@ def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=Non
         f.write("</div>\n")
         f.write("</body>\n</html>\n")
 
-def get_gene_info(gene_symbol):
+def get_gene_info(gene_symbol, verbose=False):
     """
     Retrieves gene coordinates and metadata from Ensembl REST API.
     """
     server = "https://rest.ensembl.org"
     ext = f"/lookup/symbol/homo_sapiens/{gene_symbol}?expand=0"
+    url = server + ext
     
     try:
-        r = requests.get(server + ext, headers={"Content-Type": "application/json"})
-        if not r.ok:
+        decoded = api_get(url, verbose=verbose)
+        if not decoded:
             print(f"Warning: Could not find info for {gene_symbol}")
             return None
-        
-        decoded = r.json()
         
         # Extract name from description if possible
         # Description format: "carbonic anhydrase 10 [Source:HGNC Symbol;Acc:HGNC:1369]"
@@ -138,21 +163,12 @@ def get_tfbss(chrom, start, end, verbose=False):
     if verbose:
         print(f"  Fetching TFBSs for {chrom}:{start}-{end}...")
     base_url = "https://api.genome.ucsc.edu/getData/track"
-    params = {
-        "genome": "hg38",
-        "track": "encRegTfbsClustered",
-        "chrom": f"chr{chrom}",
-        "start": start,
-        "end": end
-    }
-    try:
-        r = requests.get(base_url, params=params)
-        data = r.json()
+    url = f"{base_url}?genome=hg38;track=encRegTfbsClustered;chrom=chr{chrom};start={start};end={end}"
+    
+    data = api_get(url, verbose=verbose)
+    if data:
         return data.get('encRegTfbsClustered', [])
-    except Exception as e:
-        if verbose:
-            print(f"    Warning: TFBS fetch failed: {e}")
-        return []
+    return []
 
 def get_ensembl_regulatory_features(chrom, start, end, verbose=False):
     """
@@ -162,16 +178,10 @@ def get_ensembl_regulatory_features(chrom, start, end, verbose=False):
     if verbose:
         print(f"  Fetching Ensembl regulatory features for {chrom}:{start}-{end}...")
     server = "https://rest.ensembl.org"
-    ext = f"/overlap/region/homo_sapiens/{chrom}:{start}-{end}?feature=regulatory"
-    try:
-        r = requests.get(server + ext, headers={"Content-Type": "application/json"})
-        if r.ok:
-            return r.json()
-        return []
-    except Exception as e:
-        if verbose:
-            print(f"    Warning: Ensembl fetch failed: {e}")
-        return []
+    url = f"{server}/overlap/region/homo_sapiens/{chrom}:{start}-{end}?feature=regulatory"
+    
+    data = api_get(url, verbose=verbose)
+    return data or []
 
 def get_epd_promoters(chrom, start, end, verbose=False):
     """
@@ -180,21 +190,12 @@ def get_epd_promoters(chrom, start, end, verbose=False):
     if verbose:
         print(f"  Fetching EPD promoters for {chrom}:{start}-{end}...")
     base_url = "https://api.genome.ucsc.edu/getData/track"
-    params = {
-        "genome": "hg38",
-        "track": "epdNewPromoter",
-        "chrom": f"chr{chrom}",
-        "start": start,
-        "end": end
-    }
-    try:
-        r = requests.get(base_url, params=params)
-        data = r.json()
+    url = f"{base_url}?genome=hg38;track=epdNewPromoter;chrom=chr{chrom};start={start};end={end}"
+    
+    data = api_get(url, verbose=verbose)
+    if data:
         return data.get('epdNewPromoter', [])
-    except Exception as e:
-        if verbose:
-            print(f"    Warning: EPD fetch failed: {e}")
-        return []
+    return []
 
 def generate_gene_txt_report(gene_info, elements, output_file):
     """Generates a human-readable text report."""
@@ -243,39 +244,22 @@ def fetch_regulatory_data(chrom, start, end, gene_symbol, window=50000, verbose=
     if verbose:
         print(f"  Fetching GeneHancer interactions...")
     interactions_url = "https://api.genome.ucsc.edu/getData/track"
-    i_params = {
-        "genome": "hg38",
-        "track": "geneHancerInteractions",
-        "chrom": f"chr{chrom}", 
-        "start": search_start,
-        "end": search_end
-    }
+    url = f"{interactions_url}?genome=hg38;track=geneHancerInteractions;chrom=chr{chrom};start={search_start};end={search_end}"
+    
     interactions_data = []
-    try:
-        ir = requests.get(interactions_url, params=i_params)
-        interactions_data = ir.json().get('geneHancerInteractions', [])
-    except Exception as e:
-        if verbose: print(f"    Warning: Interaction fetch failed: {e}")
+    idata = api_get(url, verbose=verbose)
+    if idata:
+        interactions_data = idata.get('geneHancerInteractions', [])
 
     # 5. GeneHancer Regulatory Elements
     if verbose:
         print(f"  Fetching GeneHancer elements...")
-    base_url = "https://api.genome.ucsc.edu/getData/track"
-    params = {
-        "genome": "hg38",
-        "track": "geneHancerRegElements",
-        "chrom": f"chr{chrom}", 
-        "start": search_start,
-        "end": search_end
-    }
+    url = f"{interactions_url}?genome=hg38;track=geneHancerRegElements;chrom=chr{chrom};start={search_start};end={search_end}"
+    
     elements_data = []
-    raw_api_response = {}
-    try:
-        r = requests.get(base_url, params=params)
-        raw_api_response = r.json()
+    raw_api_response = api_get(url, verbose=verbose)
+    if raw_api_response:
         elements_data = raw_api_response.get('geneHancerRegElements', [])
-    except Exception as e:
-        if verbose: print(f"    Warning: Elements fetch failed: {e}")
 
     return {
         'ensembl_reg': ensembl_features,
@@ -283,7 +267,7 @@ def fetch_regulatory_data(chrom, start, end, gene_symbol, window=50000, verbose=
         'window_tfbss': window_tfbss,
         'interactions': interactions_data,
         'genehancer_elements': elements_data,
-        'raw_api_response': raw_api_response # for backwards compatibility or debugging
+        'raw_api_response': raw_api_response or {}
     }
 
 def process_regulatory_data(raw_bundle, gene_symbol, gene_coords, locuszoom_id=None, filter_by_gene=False):
@@ -472,7 +456,7 @@ def main():
             raw_bundle = gene_data
         else:
             # Fetch from API
-            gene_info = get_gene_info(symbol)
+            gene_info = get_gene_info(symbol, verbose=args.verbose)
             if not gene_info:
                 print(f"Skipping {symbol} (Info not found).")
                 continue
