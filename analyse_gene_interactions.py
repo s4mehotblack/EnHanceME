@@ -30,6 +30,7 @@ def parse_bbcode_links(text, locuszoom_id=None, is_html=True):
 def generate_html_report(results, candidates, search_mode, expand, output_file, locuszoom_id=None):
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write("<!DOCTYPE html>\n<html>\n<head>\n")
+        f.write('<meta charset="UTF-8">\n')
         f.write("<title>Gene Binding Site Report</title>\n")
         f.write("<style>\n")
         f.write("body { font-family: sans-serif; margin: 20px; line-height: 1.6; color: #333; }\n")
@@ -48,7 +49,40 @@ def generate_html_report(results, candidates, search_mode, expand, output_file, 
         f.write(".elite-no { color: #95a5a6; }\n")
         f.write(".tfbs-container { max-height: 150px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid #fafafa; border-radius: 4px; background: #fcfcfc; min-width: 250px; }\n")
         f.write(".tfbs-pill { background: #e1f5fe; color: #0277bd; padding: 2px 8px; border-radius: 12px; font-size: 0.8em; border: 1px solid #b3e5fc; white-space: nowrap; }\n")
-        f.write("</style>\n</head>\n<body>\n")
+        f.write("th.sortable { cursor: pointer; position: relative; padding-right: 25px !important; }\n")
+        f.write("th.sortable:after { content: ' \\21D5'; position: absolute; right: 8px; opacity: 0.3; }\n")
+        f.write("th.sorted-asc:after { content: ' \\2191'; opacity: 1; color: #3498db; }\n")
+        f.write("th.sorted-desc:after { content: ' \\2193'; opacity: 1; color: #3498db; }\n")
+        f.write("th.sortable:hover { background-color: #eef; }\n")
+        f.write("</style>\n")
+        f.write("<script>\n")
+        f.write("function sortTable(n, tableId) {\n")
+        f.write("  const table = document.getElementById(tableId).querySelector('table');\n")
+        f.write("  const tbody = table.tBodies[0];\n")
+        f.write("  const rows = Array.from(tbody.rows);\n")
+        f.write("  const header = table.rows[0].cells[n];\n")
+        f.write("  const isCurrentlyAsc = header.classList.contains('sorted-asc');\n")
+        f.write("  Array.from(table.rows[0].cells).forEach(th => {\n")
+        f.write("    if(th.classList.contains('sortable')) th.classList.remove('sorted-asc', 'sorted-desc');\n")
+        f.write("  });\n")
+        f.write("  rows.sort((a, b) => {\n")
+        f.write("    let x = a.cells[n].innerText.trim();\n")
+        f.write("    let y = b.cells[n].innerText.trim();\n")
+        f.write("    if (x === y) return 0;\n")
+        f.write("    const xNum = parseFloat(x);\n")
+        f.write("    const yNum = parseFloat(y);\n")
+        f.write("    const isXNum = !isNaN(xNum) && /^-?\\d*\\.?\\d+$/.test(x);\n")
+        f.write("    const isYNum = !isNaN(yNum) && /^-?\\d*\\.?\\d+$/.test(y);\n")
+        f.write("    let cmp;\n")
+        f.write("    if (isXNum && isYNum) cmp = xNum - yNum;\n")
+        f.write("    else cmp = x.localeCompare(y, undefined, {numeric: true});\n")
+        f.write("    return isCurrentlyAsc ? -cmp : cmp;\n")
+        f.write("  });\n")
+        f.write("  header.classList.add(isCurrentlyAsc ? 'sorted-desc' : 'sorted-asc');\n")
+        f.write("  rows.forEach(row => tbody.appendChild(row));\n")
+        f.write("}\n")
+        f.write("</script>\n")
+        f.write("</head>\n<body>\n")
         
         f.write("<h1>Gene Binding Site Report</h1>\n")
         f.write("<div class='metadata'>\n")
@@ -64,14 +98,20 @@ def generate_html_report(results, candidates, search_mode, expand, output_file, 
             
             found_any = True
             gene_url = f"https://www.genecards.org/cgi-bin/carddisp.pl?gene={gene}"
-            f.write(f"<div class='gene-section' id='{html.escape(gene)}'>\n")
+            section_id = f"gene_{html.escape(gene)}"
+            f.write(f"<div class='gene-section' id='{section_id}'>\n")
             f.write(f"<h2>Binding Gene: <a class='gene-link' href='{html.escape(gene_url)}' target='_blank'>{html.escape(gene)}</a></h2>\n")
             
             if expand:
                 f.write("<div class='table-wrapper'>\n")
                 f.write("<table>\n")
                 f.write("<thead>\n")
-                f.write("<tr><th>Target Gene</th><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Location</th><th>External Links</th><th>TFBSs</th></tr>\n")
+                f.write("<tr>")
+                cols = ["Target Gene", "GHID", "Type", "Score", "Elite", "Location", "External Links", "TFBSs"]
+                for i, col in enumerate(cols):
+                    sort_attr = f" class='sortable' onclick=\"sortTable({i}, '{section_id}')\"" if col != "TFBSs" else ""
+                    f.write(f"<th{sort_attr}>{col}</th>")
+                f.write("</tr>\n")
                 f.write("</thead>\n")
                 f.write("<tbody>\n")
                 

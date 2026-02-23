@@ -57,6 +57,7 @@ def parse_bbcode_links(text, locuszoom_id=None, is_html=True):
 def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=None):
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write("<!DOCTYPE html>\n<html>\n<head>\n")
+        f.write('<meta charset="UTF-8">\n')
         f.write(f"<title>Regulatory Elements for {gene_info['symbol']}</title>\n")
         f.write("<style>\n")
         f.write("body { font-family: sans-serif; margin: 20px; line-height: 1.6; color: #333; }\n")
@@ -75,7 +76,40 @@ def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=Non
         f.write(".elite-no { color: #95a5a6; }\n")
         f.write(".tfbs-container { max-height: 150px; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid #fafafa; border-radius: 4px; background: #fcfcfc; min-width: 250px; }\n")
         f.write(".tfbs-pill { background: #e1f5fe; color: #0277bd; padding: 2px 8px; border-radius: 12px; font-size: 0.8em; border: 1px solid #b3e5fc; white-space: nowrap; }\n")
-        f.write("</style>\n</head>\n<body>\n")
+        f.write("th.sortable { cursor: pointer; position: relative; padding-right: 25px !important; }\n")
+        f.write("th.sortable:after { content: ' \\21D5'; position: absolute; right: 8px; opacity: 0.3; }\n")
+        f.write("th.sorted-asc:after { content: ' \\2191'; opacity: 1; color: #3498db; }\n")
+        f.write("th.sorted-desc:after { content: ' \\2193'; opacity: 1; color: #3498db; }\n")
+        f.write("th.sortable:hover { background-color: #eef; }\n")
+        f.write("</style>\n")
+        f.write("<script>\n")
+        f.write("function sortTable(n) {\n")
+        f.write("  const table = document.querySelector('table');\n")
+        f.write("  const tbody = table.tBodies[0];\n")
+        f.write("  const rows = Array.from(tbody.rows);\n")
+        f.write("  const header = table.rows[0].cells[n];\n")
+        f.write("  const isCurrentlyAsc = header.classList.contains('sorted-asc');\n")
+        f.write("  Array.from(table.rows[0].cells).forEach(th => {\n")
+        f.write("    if(th.classList.contains('sortable')) th.classList.remove('sorted-asc', 'sorted-desc');\n")
+        f.write("  });\n")
+        f.write("  rows.sort((a, b) => {\n")
+        f.write("    let x = a.cells[n].innerText.trim();\n")
+        f.write("    let y = b.cells[n].innerText.trim();\n")
+        f.write("    if (x === y) return 0;\n")
+        f.write("    const xNum = parseFloat(x);\n")
+        f.write("    const yNum = parseFloat(y);\n")
+        f.write("    const isXNum = !isNaN(xNum) && /^-?\\d*\\.?\\d+$/.test(x);\n")
+        f.write("    const isYNum = !isNaN(yNum) && /^-?\\d*\\.?\\d+$/.test(y);\n")
+        f.write("    let cmp;\n")
+        f.write("    if (isXNum && isYNum) cmp = xNum - yNum;\n")
+        f.write("    else cmp = x.localeCompare(y, undefined, {numeric: true});\n")
+        f.write("    return isCurrentlyAsc ? -cmp : cmp;\n")
+        f.write("  });\n")
+        f.write("  header.classList.add(isCurrentlyAsc ? 'sorted-desc' : 'sorted-asc');\n")
+        f.write("  rows.forEach(row => tbody.appendChild(row));\n")
+        f.write("}\n")
+        f.write("</script>\n")
+        f.write("</head>\n<body>\n")
         
         f.write(f"<h1>Regulatory Elements for {html.escape(gene_info['symbol'])}</h1>\n")
         f.write("<div class='metadata'>\n")
@@ -88,7 +122,12 @@ def generate_gene_html_report(gene_info, elements, output_file, locuszoom_id=Non
         f.write("<div class='table-wrapper'>\n")
         f.write("<table>\n")
         f.write("<thead>\n")
-        f.write("<tr><th>GHID</th><th>Type</th><th>Score</th><th>Elite</th><th>Association Evidence</th><th>Location</th><th>External Links</th><th>TFBSs</th></tr>\n")
+        f.write("<tr>")
+        cols = ["GHID", "Type", "Score", "Elite", "Association Evidence", "Location", "External Links", "TFBSs"]
+        for i, col in enumerate(cols):
+            sort_attr = f" class='sortable' onclick='sortTable({i})'" if col != "TFBSs" else ""
+            f.write(f"<th{sort_attr}>{col}</th>")
+        f.write("</tr>\n")
         f.write("</thead>\n")
         f.write("<tbody>\n")
         
@@ -508,6 +547,12 @@ def main():
                 gene_html_path = os.path.join(args.outdir, gene_html_file) if args.outdir else gene_html_file
                 generate_gene_html_report(gene_info, display_elements, gene_html_path, locuszoom_id=args.locuszoom)
                 print(f"  -> HTML report saved to {gene_html_path}")
+            
+            # Save individual CSV for each gene
+            gene_csv_file = f"gene_regulatory_elements_{symbol}.csv"
+            gene_csv_path = os.path.join(args.outdir, gene_csv_file) if args.outdir else gene_csv_file
+            pd.DataFrame(elements).to_csv(gene_csv_path, index=False)
+            print(f"  -> Data saved to {gene_csv_path}")
         else:
             print("  -> No elements found.")
 
