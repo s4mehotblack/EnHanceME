@@ -124,11 +124,26 @@ def main():
     parser.add_argument("-g", "--gwas", required=True, help="GWAS summary statistics file (regenie format).")
     parser.add_argument("-t", "--threshold", type=float, default=7.301, help="Significance threshold for -log10(P) (default: 7.301 for 5e-8).")
     parser.add_argument("-l", "--locuszoom", help="GWAS ID for LocusZoom links.")
+    parser.add_argument("--qc-variants", help="Optional path to a file containing a list of QC-passed variant IDs.")
     args = parser.parse_args()
 
     if not os.path.exists(args.dir):
         print(f"Error: Directory {args.dir} not found.")
         return
+
+    # 0. Load QC Variants if provided
+    qc_set = None
+    if args.qc_variants:
+        if os.path.exists(args.qc_variants):
+            print(f"Loading QC variants from {args.qc_variants}...")
+            # Loading into a set for O(1) lookup
+            qc_df = pd.read_csv(args.qc_variants, sep=r'\s+')
+            # Find the ID column (usually 'ID' or first column)
+            id_col = 'ID' if 'ID' in qc_df.columns else qc_df.columns[0]
+            qc_set = set(qc_df[id_col])
+            print(f"  Loaded {len(qc_set)} approved variants.")
+        else:
+            print(f"Warning: QC variants file {args.qc_variants} not found. Proceeding without QC filter.")
 
     csv_files = [f for f in os.listdir(args.dir) if f.startswith('gene_regulatory_elements_') and f.endswith('.csv')]
     if not csv_files:
@@ -176,6 +191,11 @@ def main():
         for chunk in pd.read_csv(args.gwas, sep=r'\s+', chunksize=chunk_size, usecols=['CHROM', 'GENPOS', 'ID', 'LOG10P']):
             chunk['CHROM'] = chunk['CHROM'].astype(str).str.replace('chr', '')
             filtered_chunk = chunk[chunk['CHROM'].isin(unique_chroms)]
+            
+            # Apply QC filter if set provided
+            if qc_set is not None:
+                filtered_chunk = filtered_chunk[filtered_chunk['ID'].isin(qc_set)]
+
             if filtered_chunk.empty: continue
 
             for region in regions:
