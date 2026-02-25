@@ -40,23 +40,32 @@ def main():
     hit_map = {r['ghid']: {'snp': 'None', 'log10p': 0.0} for r in regions}
     unique_chroms = set(r['chrom'] for r in regions)
 
+    total_rows = 0
     try:
         for chunk in pd.read_csv(args.gwas, sep=r'\s+', chunksize=200000, usecols=['CHROM', 'GENPOS', 'ID', 'LOG10P']):
+            total_rows += len(chunk)
+            if total_rows % 1000000 == 0:
+                print(f"  [Progress] Scanned {total_rows:,} variants...")
+
             chunk['CHROM'] = chunk['CHROM'].astype(str).str.replace('chr', '')
             filtered = chunk[chunk['CHROM'].isin(unique_chroms)]
             if qc_set: filtered = filtered[filtered['ID'].isin(qc_set)]
             if filtered.empty: continue
 
             for r in regions:
+                ghid = r['ghid']
                 mask = (filtered['CHROM'] == r['chrom']) & (filtered['GENPOS'] >= r['start']) & (filtered['GENPOS'] <= r['end'])
                 snps = filtered[mask]
                 if not snps.empty:
                     lead = snps.loc[snps['LOG10P'].idxmax()]
-                    if lead['LOG10P'] > hit_map[r['ghid']]['log10p']:
-                        hit_map[r['ghid']] = {'snp': lead['ID'], 'log10p': lead['LOG10P']}
+                    if lead['LOG10P'] > hit_map[ghid]['log10p']:
+                        if lead['LOG10P'] >= args.threshold and hit_map[ghid]['log10p'] < args.threshold:
+                            print(f"  [New Lead SNP] {ghid}: {lead['ID']} (log10P: {lead['LOG10P']:.4f})")
+                        hit_map[ghid] = {'snp': lead['ID'], 'log10p': lead['LOG10P']}
     except Exception as e: print(f"Error: {e}"); return
 
-    print("Updating reports...")
+    print(f"Final count: {total_rows:,} variants scanned.")
+    print("\nUpdating reports...")
     for f, df in all_dfs.items():
         df['GWAS_Lead_SNP'] = df['GHID'].map(lambda x: hit_map[x]['snp'])
         df['GWAS_Log10P'] = df['GHID'].map(lambda x: hit_map[x]['log10p'])
@@ -66,10 +75,14 @@ def main():
         ReportEngine.generate_report(
             df, 
             f"GWAS Annotated: {symbol}", 
-            {"Gene": df['Name'].iloc[0], "Threshold": args.threshold}, 
-            os.path.join(args.dir, f"{symbol}.html"), # Overwrite existing simple HTML
+            {
+                "Gene": df['Name'].iloc[0], 
+                "Significance Threshold: -log10(P) \u2265": args.threshold
+            }, 
+            os.path.join(args.dir, f"{symbol}.html"),
             locuszoom_id=args.locuszoom,
             gwas_threshold=args.threshold
         )
+        print(f"  -> {args.dir}/{symbol}.html")
 
 if __name__ == "__main__": main()

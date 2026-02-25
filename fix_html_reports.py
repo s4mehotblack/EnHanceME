@@ -1,74 +1,49 @@
 import os
 import argparse
 import re
+from ui_core import ReportEngine
 
 def fix_html_content(content):
-    # 1. Ensure UTF-8 Meta tag is present
-    if '<meta charset="UTF-8">' not in content:
-        content = content.replace('<head>', '<head>\n<meta charset="UTF-8">')
+    # 1. Ensure UTF-8 Meta tag
+    if '<meta charset="UTF-8">' not in content and '<meta charset=\'UTF-8\'>' not in content:
+        content = content.replace('<head>', "<head>\n<meta charset='UTF-8'>")
 
-    # 2. Modernize the CSS for sorting indicators
-    css_fix = """
-th.sortable { cursor: pointer; position: relative; padding-right: 25px !important; }
-th.sortable:after { content: ' \\21D5'; position: absolute; right: 8px; opacity: 0.3; }
-th.sorted-asc:after { content: ' \\2191'; opacity: 1; color: #3498db; }
-th.sorted-desc:after { content: ' \\2193'; opacity: 1; color: #3498db; }
-th.sortable:hover { background-color: #eef; }
-"""
-    if "th.sortable" in content:
-        content = re.sub(r"th\.sortable.*?\}", css_fix.replace("\\", "\\\\"), content, flags=re.DOTALL)
+    # 2. Sync CSS from ui_core
+    new_css = f"<style>{ReportEngine.get_css()}</style>"
+    content = re.sub(r"<style>.*?</style>", new_css.replace("\\", "\\\\"), content, flags=re.DOTALL)
     
-    # 3. Inject the New STATE-AWARE Sorting Script
-    new_script = """
-<script>
-function sortTable(n) {
-  const table = document.querySelector('table');
-  const tbody = table.tBodies[0];
-  const rows = Array.from(tbody.rows);
-  const header = table.rows[0].cells[n];
-  const isCurrentlyAsc = header.classList.contains('sorted-asc');
-  
-  // Reset all headers
-  Array.from(table.rows[0].cells).forEach(th => {
-    if(th.classList.contains('sortable')) th.classList.remove('sorted-asc', 'sorted-desc');
-  });
-  
-  rows.sort((a, b) => {
-    let x = a.cells[n].innerText.trim();
-    let y = b.cells[n].innerText.trim();
-    
-    if (x === y) return 0;
-    
-    // Check if both are numeric for mathematical sorting
-    const xNum = parseFloat(x);
-    const yNum = parseFloat(y);
-    const isXNum = !isNaN(xNum) && /^-?\\d*\\.?\\d+$/.test(x);
-    const isYNum = !isNaN(yNum) && /^-?\\d*\\.?\\d+$/.test(y);
-    
-    let cmp;
-    if (isXNum && isYNum) {
-      cmp = xNum - yNum;
-    } else {
-      // Standard string sort for everything else (Elite, GWAS Hit, Location, etc.)
-      cmp = x.localeCompare(y, undefined, {numeric: true});
-    }
-    
-    // If it was ASC, we now want DESC (reverse the result)
-    return isCurrentlyAsc ? -cmp : cmp;
-  });
-  
-  // Toggle the class for the next click
-  header.classList.add(isCurrentlyAsc ? 'sorted-desc' : 'sorted-asc');
-  rows.forEach(row => tbody.appendChild(row));
-}
-</script>
-"""
-    if "function sortTable" in content:
-        content = re.sub(r"<script>.*?function sortTable.*?<\/script>", new_script.replace("\\", "\\\\"), content, flags=re.DOTALL)
-    elif "</head>" in content:
-        content = content.replace("</head>", new_script + "\n</head>")
+    # 3. Sync JS from ui_core
+    new_js = f"<script>{ReportEngine.get_js()}</script>"
+    content = re.sub(r"<script>.*?</script>", new_js.replace("\\", "\\\\"), content, flags=re.DOTALL)
 
-    # 4. Clean up mojibake
+    # 4. Clean up OLD threshold metadata (we now use the interactive one)
+    content = re.sub(r"<p><strong>Significance Threshold:.*?P\) &ge;.*?</strong>.*?</p>", "", content)
+    # Handle variations of the label
+    content = re.sub(r"<p><strong>Threshold:</strong>.*?</p>", "", content)
+
+    # 5. Sync Filters Section
+    has_gwas = "data-log10p" in content
+    gwas_threshold = 7.301
+    m = re.search(r"id='gwas-threshold'.*?value='([\d\.]+)'", content)
+    if m: gwas_threshold = m.group(1)
+
+    filters_html = "<div class='filters'>\n"
+    if has_gwas:
+        filters_html += f"<div class='filter-group'><label>Significance Threshold: -log10(P) &ge;</label>"
+        filters_html += f"<input type='number' id='gwas-threshold' class='filter-input' value='{gwas_threshold}' step='0.1' oninput='filterTable()'></div>\n"
+        filters_html += f"<div class='filter-group'><label><input type='checkbox' id='show-only-hits' onchange='filterTable()'> Show hits only</label></div>\n"
+    filters_html += "<div class='filter-group'><label>Filter by TF:</label>"
+    filters_html += "<input type='text' id='tf-filter' class='filter-input' placeholder='e.g. SOX6' oninput='filterTable()'></div>\n"
+    filters_html += "</div>"
+
+    # CRITICAL: Clean up ALL existing filter-related divs to avoid duplicates
+    content = re.sub(r"<div class='filters'>.*?</div>", "", content, flags=re.DOTALL)
+    content = re.sub(r"<div class='filter-group'>.*?</div>", "", content, flags=re.DOTALL)
+
+    # Inject fresh filters before the first gene-section
+    content = content.replace("<div class='gene-section'", filters_html + "\n<div class='gene-section'")
+
+    # 6. Final cleanup of symbols and structure
     replacements = {'â‡': '&#8597;', 'â€¦': '&hellip;', '\u21D5': '&#8597;'}
     for old, new in replacements.items():
         content = content.replace(old, new)
@@ -82,25 +57,26 @@ def process_path(path):
     if os.path.isfile(path):
         files = [path]
     elif os.path.isdir(path):
-        files = sorted([os.path.join(path, f) for f in os.listdir(path) if f.endswith('.html')])
+        files = sorted([os.path.join(path, f) for f in os.listdir(path) if f.endswith('.html') and "_annotated" not in f])
     else:
-        print(f"Error: {path} is not a valid file or directory.")
+        print(f"Error: {path} is not a valid path.")
         return
 
-    print(f"Processing {len(files)} files...")
+    print(f"Syncing {len(files)} files with ReportEngine...")
     for file_path in files:
         try:
             with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
                 content = f.read()
-            fixed_content = fix_html_content(content)
-            with open(file_path, 'w', encoding='utf-8') as f:
-                f.write(fixed_content)
-            print(f"  Upgraded: {os.path.basename(file_path)}")
+            if "ReportEngine" in content or "sortTable" in content:
+                fixed_content = fix_html_content(content)
+                with open(file_path, 'w', encoding='utf-8') as f:
+                    f.write(fixed_content)
+                print(f"  Synced: {os.path.basename(file_path)}")
         except Exception as e:
             print(f"  Failed to process {file_path}: {e}")
 
 def main():
-    parser = argparse.ArgumentParser(description="Enhance GeneHancer HTML reports with improved sorting and encoding.")
+    parser = argparse.ArgumentParser(description="Sync existing HTML reports with the latest ReportEngine logic.")
     parser.add_argument("path", help="Path to an HTML file or a directory.")
     args = parser.parse_args()
     process_path(args.path)

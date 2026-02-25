@@ -41,7 +41,10 @@ class ReportEngine:
         return """
 body { font-family: sans-serif; margin: 20px; line-height: 1.6; color: #333; }
 h1 { color: #2c3e50; }
-.metadata { background: #f8f9fa; padding: 10px; border-radius: 4px; margin-bottom: 20px; }
+.metadata { background: #f8f9fa; padding: 15px; border-radius: 4px; margin-bottom: 20px; }
+.filters { background: #eef2f7; padding: 15px; border-radius: 4px; margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 20px; align-items: center; border: 1px solid #d1d9e1; }
+.filter-group { display: flex; align-items: center; gap: 10px; }
+.filter-input { padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
 table { border-collapse: collapse; width: 100%; margin-top: 10px; min-width: 1000px; }
 th, td { text-align: left; padding: 12px; border-bottom: 1px solid #ddd; vertical-align: top; }
 th { background-color: #f2f2f2; position: sticky; top: 0; z-index: 10; }
@@ -65,8 +68,37 @@ th.sortable:hover { background-color: #eef; }
 
     @staticmethod
     def get_js():
-        # Use raw string for the JS to avoid escape issues
         return r"""
+function filterTable() {
+  const thresholdInput = document.getElementById('gwas-threshold');
+  const threshold = thresholdInput ? parseFloat(thresholdInput.value) : -999;
+  const tfFilter = document.getElementById('tf-filter').value.toLowerCase().trim();
+  const showOnlyHits = document.getElementById('show-only-hits') ? document.getElementById('show-only-hits').checked : false;
+  
+  const table = document.querySelector('table');
+  const rows = Array.from(table.tBodies[0].rows);
+  
+  rows.forEach(row => {
+    const log10p = parseFloat(row.getAttribute('data-log10p')) || 0;
+    const tfbs = row.getAttribute('data-tfbs').toLowerCase();
+    const hitCell = row.querySelector('.gwas-hit-cell');
+    
+    // 1. Determine if this row counts as a 'Hit' based on current threshold
+    const isHit = !isNaN(threshold) && log10p >= threshold;
+    
+    // 2. Update the 'GWAS Hit' badge visual independently
+    if (hitCell) {
+      hitCell.innerHTML = isHit ? "<span class='gwas-hit'>YES</span>" : "-";
+    }
+    
+    // 3. Visibility Logic
+    const matchesTF = tfFilter === "" || tfbs.includes(tfFilter);
+    const matchesHitFilter = !showOnlyHits || isHit;
+    
+    row.style.display = (matchesTF && matchesHitFilter) ? "" : "none";
+  });
+}
+
 function sortTable(n) {
   const table = document.querySelector('table');
   const tbody = table.tBodies[0];
@@ -106,6 +138,10 @@ function sortTable(n) {
 
     @staticmethod
     def render_row(row, active_cols, locuszoom_id, gwas_threshold=7.301):
+        log10p = row.get('GWAS_Log10P', 0)
+        tfbs_raw = str(row.get('TFBSs', '')).replace('"', "'")
+        
+        row_attrs = f"data-log10p='{log10p}' data-tfbs=\"{html.escape(tfbs_raw)}\""
         cells = []
         for col_id in active_cols:
             val = row.get(col_id, "-")
@@ -113,9 +149,8 @@ function sortTable(n) {
             if col_id == 'GHID':
                 cells.append(f"<td><span class='ghid'>{html.escape(str(val))}</span></td>")
             elif col_id == 'GWAS_Hit':
-                logp = row.get('GWAS_Log10P', 0)
-                badge = "<span class='gwas-hit'>YES</span>" if logp >= gwas_threshold else "-"
-                cells.append(f"<td>{badge}</td>")
+                badge = "<span class='gwas-hit'>YES</span>" if log10p >= gwas_threshold else "-"
+                cells.append(f"<td class='gwas-hit-cell'>{badge}</td>")
             elif col_id == 'GWAS_Log10P':
                 try:
                     num = float(val)
@@ -134,7 +169,7 @@ function sortTable(n) {
                 cells.append(f"<td><strong><a class='gene-link' href='{url}' target='_blank'>{html.escape(str(val))}</a></strong></td>")
             else:
                 cells.append(f"<td>{html.escape(str(val))}</td>")
-        return f"<tr>{''.join(cells)}</tr>"
+        return f"<tr {row_attrs}>{''.join(cells)}</tr>"
 
     @classmethod
     def generate_report(cls, data, title, metadata_items, output_file, locuszoom_id=None, gwas_threshold=7.301):
@@ -151,6 +186,8 @@ function sortTable(n) {
             idx = active_cols.index('GHID') + 1 if 'GHID' in active_cols else 0
             active_cols.insert(idx, 'GWAS_Hit')
 
+        has_gwas = 'GWAS_Log10P' in sample_row
+
         with open(output_file, 'w', encoding='utf-8') as f:
             f.write("<!DOCTYPE html>\n<html>\n<head>\n<meta charset='UTF-8'>\n")
             f.write(f"<title>{html.escape(title)}</title>\n")
@@ -162,6 +199,17 @@ function sortTable(n) {
             f.write("<div class='metadata'>\n")
             for label, val in metadata_items.items():
                 f.write(f"<p><strong>{html.escape(label)}:</strong> {html.escape(str(val))}</p>\n")
+            f.write("</div>\n")
+
+            # Filters section
+            f.write("<div class='filters'>\n")
+            if has_gwas:
+                f.write(f"<div class='filter-group'><label>Significance Threshold: -log10(P) &ge;</label>")
+                f.write(f"<input type='number' id='gwas-threshold' class='filter-input' value='{gwas_threshold}' step='0.1' oninput='filterTable()'></div>\n")
+                f.write(f"<div class='filter-group'><label><input type='checkbox' id='show-only-hits' onchange='filterTable()'> Show hits only</label></div>\n")
+            
+            f.write("<div class='filter-group'><label>Filter by TF:</label>")
+            f.write("<input type='text' id='tf-filter' class='filter-input' placeholder='e.g. SOX6' oninput='filterTable()'></div>\n")
             f.write("</div>\n")
 
             f.write("<div class='gene-section'><div class='table-wrapper'><table><thead><tr>\n")
