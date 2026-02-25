@@ -202,23 +202,43 @@ def main():
             all_results.extend(elements)
             display = sorted(elements, key=lambda x: (x['Elite'] == "Elite", x['Score']), reverse=True)
             
+            # Paths for this gene's individual files
             txt_p = os.path.join(args.outdir, f"{symbol}.txt") if args.outdir else f"{symbol}.txt"
+            csv_p = os.path.join(args.outdir, f"gene_regulatory_elements_{symbol}.csv") if args.outdir else f"gene_regulatory_elements_{symbol}.csv"
+            json_p = os.path.join(args.outdir, f"raw_data_{symbol}.json") if args.outdir else f"raw_data_{symbol}.json"
+            
+            # 1. Save Text Report
             rep_t = generate_gene_txt_report(gene_info, display, txt_p)
             print("\n".join(rep_t.split("\n")[:93])) # show top 15ish
             
+            # 2. Save CSV Data (needed for annotation)
+            pd.DataFrame(elements).to_csv(csv_p, index=False)
+            
+            # 3. Save JSON Bundle (needed for offline reprocessing)
+            with open(json_p, 'w') as f:
+                json.dump({symbol: raw_bundle}, f, indent=2)
+
+            # 4. Save HTML Report
             if args.html:
                 html_p = os.path.join(args.outdir, f"{symbol}.html") if args.outdir else f"{symbol}.html"
                 ReportEngine.generate_report(display, f"Regulatory Elements for {symbol}", {"Full Name": gene_info['name'], "Location": f"chr{gene_info['chrom']}:{gene_info['start']}-{gene_info['end']}"}, html_p, locuszoom_id=args.locuszoom)
         else: print("  -> No elements found.")
 
+    # Save consolidated raw response if not in offline mode
     if not args.json_input:
-        raw_p = os.path.join(args.outdir, args.raw) if args.outdir and args.raw else (args.raw or f"raw_data_batch.json")
+        default_raw = f"raw_data_batch.json"
+        raw_p = os.path.join(args.outdir, args.raw or default_raw) if args.outdir else (args.raw or default_raw)
         with open(raw_p, 'w') as f: json.dump(raw_responses, f, indent=2)
 
     if all_results:
         df = pd.DataFrame(all_results)
         cols = ['Symbol', 'Name', 'GHID', 'GHtype', 'Score', 'Elite', 'Association', 'Location', 'Sources', 'External Links', 'TFBSs']
         df = df[[c for c in cols if c in df.columns]]
-        df.sort_values(by=['Symbol', 'Elite', 'Score'], ascending=[True, False, False]).to_csv(os.path.join(args.outdir, args.output) if args.outdir and args.output else (args.output or "results.csv"), index=False)
+        
+        default_csv = "results.csv"
+        csv_out_p = os.path.join(args.outdir, args.output or default_csv) if args.outdir else (args.output or default_csv)
+        
+        df.sort_values(by=['Symbol', 'Elite', 'Score'], ascending=[True, False, False]).to_csv(csv_out_p, index=False)
+        print(f"\nConsolidated results saved to {csv_out_p}")
 
 if __name__ == "__main__": main()
