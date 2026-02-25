@@ -1,29 +1,28 @@
 import os
 import sys
 import glob
+import argparse
 
-def report_stats(directory):
+def report_stats(directory, search_terms):
     if not os.path.isdir(directory):
         print(f"Error: {directory} is not a directory.")
         return
 
     # Use glob to find all .csv files
-    csv_files = glob.glob(os.path.join(directory, "*.csv"))
+    csv_files = [f for f in os.listdir(directory) if f.endswith('.csv') and "_plus_" not in f]
     
     if not csv_files:
         print(f"No .csv files found in {directory}")
         return
 
-    counts = {
-        "IRF": 0,
-        "STAT": 0,
-        "ZNF": 0
-    }
+    counts = {term: 0 for term in search_terms}
     total_elements = 0
 
     print(f"Analyzing {len(csv_files)} files in {directory}...")
+    print(f"Searching for terms: {', '.join(search_terms)}")
 
-    for file_path in csv_files:
+    for filename in csv_files:
+        file_path = os.path.join(directory, filename)
         try:
             with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
                 # Read header
@@ -34,13 +33,9 @@ def report_stats(directory):
                 for line in f:
                     if line.strip():
                         total_elements += 1
-                        # Logic matches 'grep TARGET' which counts lines containing the string
-                        if "IRF" in line:
-                            counts["IRF"] += 1
-                        if "STAT" in line:
-                            counts["STAT"] += 1
-                        if "ZNF" in line:
-                            counts["ZNF"] += 1
+                        for term in search_terms:
+                            if term in line:
+                                counts[term] += 1
         except Exception as e:
             print(f"Could not read {file_path}: {e}")
 
@@ -51,12 +46,14 @@ def report_stats(directory):
     
     for target, count in counts.items():
         percentage = (count / total_elements * 100) if total_elements > 0 else 0
-        print(f"{target:<5}: {count:<10} ({percentage:>6.2f}%)")
+        print(f"{target:<10}: {count:<10} ({percentage:>6.2f}%)")
     print("-" * 40)
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python report_gene_stats.py <directory>")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description="Report stats on regulatory elements in CSV files.")
+    parser.add_argument("directory", help="Directory containing .csv files.")
+    parser.add_argument("terms", nargs="*", default=["IRF", "STAT", "ZNF"], help="Terms to search for (default: IRF, STAT, ZNF).")
     
-    report_stats(sys.argv[1])
+    args = parser.parse_args()
+    
+    report_stats(args.directory, args.terms)
