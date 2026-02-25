@@ -47,6 +47,26 @@ def main():
     args = parser.parse_args()
     
     refresh_directory(args.dir, args.locuszoom)
+    
+    # Automatically sync the TF dashboard
+    print("\nSyncing TF Dashboard...")
+    try:
+        from make_tf_index import generate_index_data, write_dashboard_html
+        import json
+        
+        gene_index = generate_index_data(args.dir)
+        js_path = os.path.join(args.dir, "index_data.js")
+        with open(js_path, 'w', encoding='utf-8') as f:
+            f.write("const GENE_INDEX = ")
+            json.dump(gene_index, f, indent=2)
+            f.write(";")
+        
+        html_path = os.path.join(args.dir, "dashboard.html")
+        write_dashboard_html(html_path, "Mechanism Explorer")
+        print(f"  Dashboard Updated: {html_path}")
+    except Exception as e:
+        print(f"  Warning: Failed to update TF dashboard: {e}")
+
     print("\nUI Refresh Complete.")
 
 if __name__ == "__main__":

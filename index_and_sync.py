@@ -3,14 +3,15 @@ import sys
 import subprocess
 
 def create_index(directory):
-    """Creates an index.html file with links to all HTML files in the directory."""
+    """Creates an index.html file with links to all HTML and JS files in the directory."""
     index_path = os.path.join(directory, 'index.html')
-    # Filter for .html files, excluding the index itself
-    html_files = [
+    # Include HTML and JS files
+    files = [
         f for f in os.listdir(directory) 
-        if f.lower().endswith('.html') and f != 'index.html' and os.path.isfile(os.path.join(directory, f))
+        if (f.lower().endswith('.html') or f.lower().endswith('.js')) 
+        and f != 'index.html' and os.path.isfile(os.path.join(directory, f))
     ]
-    html_files.sort()
+    files.sort()
 
     title = os.path.basename(os.path.abspath(directory))
     
@@ -20,12 +21,17 @@ def create_index(directory):
         f.write("<head>\n")
         f.write("  <meta charset='UTF-8'>\n")
         f.write(f"  <title>Index of {title}</title>\n")
-        f.write("  <style>body { font-family: sans-serif; padding: 20px; } li { margin: 5px 0; }</style>\n")
+        f.write("  <style>body { font-family: sans-serif; padding: 20px; } li { margin: 5px 0; } .dashboard-link { display: inline-block; background: #2c3e50; color: white; padding: 10px 20px; text-decoration: none; border-radius: 4px; margin-bottom: 20px; font-weight: bold; }</style>\n")
         f.write("</head>\n")
         f.write("<body>\n")
         f.write(f"  <h1>Index of {title}</h1>\n")
+        
+        # Add prominent link to the interactive dashboard if it exists
+        if os.path.exists(os.path.join(directory, 'dashboard.html')):
+            f.write('  <a href="dashboard.html" class="dashboard-link">Open Interactive Dashboard</a>\n')
+            
         f.write("  <ul>\n")
-        for file in html_files:
+        for file in files:
             f.write(f'    <li><a href="{file}">{file}</a></li>\n')
         f.write("  </ul>\n")
         f.write("</body>\n")
@@ -43,7 +49,14 @@ def sync_directory(src, dst):
         os.makedirs(dst, exist_ok=True)
 
     try:
-        subprocess.run(['rsync', '-avz', '--delete', src_sync, dst_sync], check=True)
+        # Only sync .html and .js files, exclude everything else
+        subprocess.run([
+            'rsync', '-avz', '--delete',
+            '--include=*.html',
+            '--include=*.js',
+            '--exclude=*',
+            src_sync, dst_sync
+        ], check=True)
         print("Sync completed successfully.")
     except subprocess.CalledProcessError as e:
         print(f"Error during sync: {e}", file=sys.stderr)
