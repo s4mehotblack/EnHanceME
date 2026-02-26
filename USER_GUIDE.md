@@ -30,14 +30,36 @@ If you're new to these concepts, these are some great places to start:
 
 ---
 
-## 2. How to use these reports
+## 2. Using the Mechanism Explorer Dashboard
+
+The `dashboard.html` file serves as your "Command Center" for the entire study. Instead of opening individual gene reports one-by-one, you can use the dashboard to find exactly what you are looking for.
+
+### Search by Protein Family
+Curious about a specific family of proteins? Type a prefix like `SOX` or `IRF` into the TF search box.
+*   The dashboard will instantly filter the list to show only genes that have a matching binding site.
+*   It displays the **Best Match** p-value for that TF family right on the gene card.
+
+### Study-Wide Thresholds
+Set a global significance threshold (e.g., `7.301`). 
+*   Check **Significant Only** to hide any gene that doesn't have a GWAS hit matching your current TF search.
+*   This allows you to quickly answer questions like: *"Which genes have genome-wide significant IRF binding sites?"*
+
+### Seamless Navigation
+When you click a gene card on the dashboard, it opens the specific report with your **TF search and p-value threshold already applied**. You can move back and forth between the dashboard and reports without losing your settings.
+
+---
+
+## 3. How to use these reports
 
 The reports aggregate information on every known enhancer and promoter for our candidate genes. Here’s what you can do:
 
-1.  **Direct LocusZoom Links**: Click the **Location** in any row to jump straight to that exact spot in the DecodeME LocusZoom. You can instantly see if a "hit" in our study overlaps with a specific control switch.
-2.  **Dynamic Filtering**: 
-    *   **Significance Threshold**: Change the `-log10(P)` value to see which enhancers contain "hits" at different confidence levels.
-    *   **TF Filter**: Curious about a specific protein? Type it in (e.g., `SOX6` or `CTCF`) to see only the switches it controls. You can even use commas to search for multiples like `SOX6, GATA1`.
+### Direct LocusZoom Links
+Click the **Location** in any row to jump straight to that exact spot in the DecodeME LocusZoom. You can instantly see if a "hit" in our study overlaps with a specific control switch.
+
+### Dynamic Exploration & Thresholds
+*   **Initial Configuration**: When the annotation script is run, the `--threshold` you provide sets the "Starting Point" for the report and determines which SNPs are interesting enough to report to the terminal during the scan.
+*   **No Data Loss**: The script always saves the *most significant* SNP for every single enhancer to the CSV, even if it doesn't meet your threshold.
+*   **Live Updates**: Once you open the report, you can change the `-log10(P)` box to instantly update which enhancers are flagged as GWAS "Hits." This allows you to explore different levels of evidence (e.g., genome-wide vs. suggestive) without re-running any scripts.
 3.  **GeneHancer Scores & 'Elite' status**: This tells you how confident the database is that the switch actually belongs to that gene.
 4.  **Association Evidence**: This shows *why* we think an enhancer 500kb away is linked to a gene—was it detected via 3D DNA looping (**Hi-C**) or because the enhancer and gene "pulse" together (**eQTL**)?
 5.  **Cross-Gene Patterns**: Use the "Shared Hotspots" report to see if multiple candidate genes are being controlled by the same "master" regulatory element.

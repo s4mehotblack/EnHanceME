@@ -10,7 +10,8 @@ This pipeline consists of several integrated tools:
 3.  **`analyse_gene_interactions.py`**: Cross-references results to find common binding sites and interactions across genes.
 4.  **`analyse_shared_elements.py`**: Identifies shared enhancer "hotspots" across your entire dataset.
 5.  **`annotate_gwas_hits.py`**: Integrates your GWAS summary statistics directly into the regulatory reports.
-6.  **`refresh_ui.py`**: Instantly updates the presentation layer (HTML) across all results without hitting APIs or GWAS files.
+6.  **`make_tf_index.py`**: Generates the interactive **Mechanism Explorer Dashboard**.
+7.  **`refresh_ui.py`**: Instantly updates the presentation layer (HTML) and synchronizes the dashboard across all results.
 
 ## Key Features
 
@@ -32,12 +33,35 @@ This pipeline consists of several integrated tools:
 
 ### 2. Annotate with GWAS
 ```bash
-python3 annotate_gwas_hits.py -d Results_Dir -g my_study.regenie -l 894183 --qc-variants qced.var
+python3 annotate_gwas_hits.py -d Results_Dir -g my_study.regenie -l 894183 --qc-variants qced.var --threshold 7.3
 ```
+- **Data Preservation**: The script always identifies the most significant SNP for every enhancer, regardless of the threshold.
+- **Initial View**: The `--threshold` sets the **default** value used for the initial "GWAS HIT" tags in the reports and for the discovery alerts in your terminal.
+- **Interactive**: You can still change this threshold dynamically in the browser later to explore different significance levels.
 
 ### 3. Identify Hotspots
 ```bash
 python3 analyse_shared_elements.py -d Results_Dir -l 894183 -o shared_hotspots.html
+```
+
+## Advanced Usage
+
+### 4. Offline Reprocessing & UI Updates
+If you change the CSS or JS in `ui_core.py`, you can refresh all your HTML reports instantly without hitting the APIs or GWAS files:
+```bash
+python3 refresh_ui.py -d Results_Dir -l 894183
+```
+
+### 5. Mechanism Explorer Dashboard
+The Dashboard provides a study-wide "Command Center" to search for regulatory patterns. It is automatically updated by `refresh_ui.py`, or can be generated manually:
+```bash
+python3 make_tf_index.py -d Batch_Results -o dashboard.html
+```
+
+### 6. Upgrading Old Data
+Convert JSON files created before Feb 2026 to the modern "Data Bundle" format:
+```bash
+python3 upgrade_raw_data.py old_results_folder/
 ```
 
 ## Documentation
