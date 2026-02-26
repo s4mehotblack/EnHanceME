@@ -10,8 +10,9 @@ This pipeline consists of several integrated tools:
 3.  **`analyse_gene_interactions.py`**: Cross-references results to find common binding sites and interactions across genes.
 4.  **`analyse_shared_elements.py`**: Identifies shared enhancer "hotspots" across your entire dataset.
 5.  **`annotate_gwas_hits.py`**: Integrates your GWAS summary statistics directly into the regulatory reports.
-6.  **`make_tf_index.py`**: Generates the interactive **Mechanism Explorer Dashboard**.
-7.  **`refresh_ui.py`**: Instantly updates the presentation layer (HTML) and synchronizes the dashboard across all results.
+6.  **`report_gene_stats.py`**: Performs a high-resolution audit of transcription factor prevalence and density across your gene set.
+7.  **`make_tf_index.py`**: Generates the interactive **Mechanism Explorer Dashboard**.
+8.  **`refresh_ui.py`**: Instantly updates the presentation layer (HTML) and synchronizes the dashboard across all results.
 
 ## Key Features
 
@@ -62,6 +63,20 @@ python3 make_tf_index.py -d Batch_Results -o dashboard.html
 Convert JSON files created before Feb 2026 to the modern "Data Bundle" format:
 ```bash
 python3 upgrade_raw_data.py old_results_folder/
+```
+
+### 7. Transcription Factor Auditing
+Quantify the prevalence and density of transcription factors across your results. 
+
+```bash
+# Basic audit of specific TF families (default view)
+python3 report_gene_stats.py Results_Dir/ IRF STAT SOX
+
+# Show the Top 30 discovered regulators
+python3 report_gene_stats.py Results_Dir/ --top-regs
+
+# Show high-density enhancers and complexity distribution
+python3 report_gene_stats.py Results_Dir/ --density
 ```
 
 ## Documentation

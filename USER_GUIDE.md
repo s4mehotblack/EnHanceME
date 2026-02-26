@@ -74,9 +74,23 @@ Click the **Location** in any row to jump straight to that exact spot in the Dec
 *   **SNP**: A single "letter" change in our DNA code.
 *   **Lead SNP**: The "highest peak" or most significant variant in a specific region.
 
+### 5. Auditing the Regulatory Landscape
+
+If you want to step back and look at your entire gene set as a whole, use the `report_gene_stats.py` tool. It provides a high-resolution audit of which proteins are most active across your results.
+
+**A Note on Resolution**: Unlike standard summaries that might just say "TF X binds here," this tool uses the raw physical binding data. It provides three specific metrics to help you understand the "intensity" of regulation:
+
+1.  **Density (Events)**: This counts every single physical binding site. If a protein binds at three different spots within one enhancer, it counts as three. A value over 100% means that, on average, the protein binds multiple times per enhancer in your study.
+2.  **Frequency (Elems)**: This counts how many unique enhancers or promoters contain the protein at least once. This tells you how common that "switch type" is.
+3.  **Gene Coverage**: This tells you how many unique genes in your entire list are touched by this protein. 
+
+**Toggling Detail**:
+-   Use `--top-regs` to reveal the ranked Top 30 proteins discovered in your study.
+-   Use `--density` to reveal the most complex "High-Density" enhancers and a breakdown of regulatory complexity.
+
 ---
 
-## 4. A Note on Shortcomings (The "Honest" Section)
+## 6. A Note on Shortcomings (The "Honest" Section)
 
 I want to be clear about what this tool is and isn't:
 *   **Better Tools Exist**: There are definitely more sophisticated ways to get this data. I’ve been pointed toward some "professional" bioinformatics tools and hope to explore them in the future.
